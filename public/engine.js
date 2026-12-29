@@ -1,0 +1,82 @@
+// Reglurnar. Bæði vafrinn og þjónninn nota þessa skrá.
+export const val=c=>+c.slice(1), clone=o=>JSON.parse(JSON.stringify(o));
+export const itemVal=t=>t.v||val(t.cards[0]);
+// Er hægt að skipta tölunum í hópa sem hver er nákvæmlega v?
+export function part(a,v){
+  if(!a.length)return true;
+  const [f,...r]=a;
+  if(f>v)return false;
+  const go=(left,i,rest)=>{
+    if(!left)return part(rest.concat(r.slice(i)),v);
+    if(i>=r.length)return false;
+    return r[i]<=left&&go(left-r[i],i+1,rest)||go(left,i+1,rest.concat(r[i]));
+  };
+  return go(v-f,0,[]);
+}
+export function shuffle(){
+  const d=[];for(const s of 'SHTL')for(let i=1;i<=13;i++)d.push(s+i);
+  for(let i=51;i>0;i--){const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[d[i],d[j]]=[d[j],d[i]]}
+  return d;
+}
+export function deal(g){
+  const d=shuffle();
+  return {...g,phase:'play',deck:d.slice(12),hands:[d.slice(0,4),d.slice(4,8)],table:d.slice(8,12).map(c=>({cards:[c]})),taken:[[],[]],sweeps:[0,0],last:null,turn:1-g.dealer,move:null,sum:null,rev:g.rev+1};
+}
+export const newGame=(names,o)=>deal({id:Math.random().toString(36).slice(2),names,target:o.target,build:o.build,scores:[0,0],dealer:Math.random()<.5?0:1,rev:0});
+export const nextDeal=g=>deal({...g,dealer:1-g.dealer});
+export function canTake(g,card,idx){
+  const v=val(card),its=idx.map(i=>g.table[i]);
+  return its.length>0&&its.every(t=>!t.v||t.v===v)&&part(its.map(itemVal),v);
+}
+export function buildVals(g,p,card,idx){
+  if(!g.build||!idx.length)return [];
+  const its=idx.map(i=>g.table[i]),vs=[...new Set(g.hands[p].filter(c=>c!==card).map(val))];
+  return vs.filter(v=>its.every(t=>!t.v||t.v===v||!t.m)&&part([val(card),...its.map(itemVal)],v)).sort((a,b)=>a-b);
+}
+export const mustTake=(g,p)=>g.table.some(t=>t.v&&t.o===p&&g.hands[p].some(c=>val(c)===t.v));
+export function score(taken,sweeps,last){
+  const n=f=>taken.map(t=>t.filter(f).length),win=([a,b])=>[a>b?1:0,b>a?1:0];
+  const cards=n(()=>true),sp=n(c=>c[0]==='S');
+  const rows=[
+    ['Flest spil ('+cards.join('–')+')',...win(cards)],
+    ['Flestir spaðar ('+sp.join('–')+')',...win(sp)],
+    ['Síðustu spilin',last===0?1:0,last===1?1:0],
+    ['Ásar',...n(c=>val(c)===1)],
+    ['Spaðatvistur',...n(c=>c==='S2').map(x=>x*2)],
+    ['Tígultía',...n(c=>c==='T10').map(x=>x*5)],
+    ['Hreinsað borð',...sweeps]];
+  return {rows,tot:[1,2].map(i=>rows.reduce((s,r)=>s+r[i],0))};
+}
+export function play(g0,p,card,act,idx=[],v){
+  const g=clone(g0);
+  if(g.phase!=='play'||g.turn!==p||!g.hands[p].includes(card))return null;
+  const its=idx.map(i=>g.table[i]),cs=its.flatMap(t=>t.cards),rest=g.table.filter((_,i)=>!idx.includes(i));
+  let sweep=false;
+  if(act==='take'){
+    if(!canTake(g,card,idx))return null;
+    g.taken[p].push(card,...cs);g.table=rest;g.last=p;
+    if(!rest.length){sweep=true;g.sweeps[p]++}
+  }else if(act==='build'){
+    if(!buildVals(g,p,card,idx).includes(v))return null;
+    const m=its.some(t=>t.m)||(val(card)+its.reduce((s,t)=>s+itemVal(t),0))>v;
+    g.table=[...rest,{cards:[...cs,card],v,m,o:p}];
+  }else{
+    if(mustTake(g,p))return null;
+    g.table.push({cards:[card]});
+  }
+  g.hands[p]=g.hands[p].filter(c=>c!==card);
+  g.move={p,act,card,cs,v:v||null,sweep};
+  g.turn=1-p;g.rev++;
+  if(!g.hands[0].length&&!g.hands[1].length){
+    if(g.deck.length){g.hands=[g.deck.slice(0,4),g.deck.slice(4,8)];g.deck=g.deck.slice(8)}
+    else{
+      if(g.last!==null)g.taken[g.last].push(...g.table.flatMap(t=>t.cards));
+      g.table=[];
+      g.sum=score(g.taken,g.sweeps,g.last);
+      g.scores=g.scores.map((s,i)=>s+g.sum.tot[i]);
+      const [a,b]=g.scores;
+      g.phase=Math.max(a,b)>=g.target&&a!==b?'done':'sum';
+    }
+  }
+  return g;
+}
