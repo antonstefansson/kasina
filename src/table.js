@@ -177,14 +177,17 @@ export class Table extends DurableObject {
     return 'bad';
   }
 
-  async put(s) { await this.ctx.storage.put('state', s); this.s = s; this.all(); this.report(); }
+  async put(s) {
+    // Líka þegar borðið er losað: þá voru það þeir sem sátu áður sem þurfa að vita af því
+    const tell = [...this.s.seats, ...s.seats].some(x => x?.uid);
+    await this.ctx.storage.put('state', s); this.s = s; this.all();
+    if (tell && this.t) this.ctx.waitUntil(this.hub().tick(this.status()));
+  }
 
   status() {
     const { seats, g } = this.s;
     return { t: this.t, uids: seats.map(x => x?.uid || ''), names: g ? g.names : seats.map(x => x?.name || ''), turn: g?.phase === 'play' ? g.turn : -1, on: !!g && g.phase !== 'done' };
   }
-  // Lætur forsíðuna vita hvaða leikir eru í gangi og hver á leik
-  report() { if (this.t && (this.said_ || this.s.seats.some(x => x?.uid))) { this.said_ = true; this.ctx.waitUntil(this.hub().tick(this.status())); } }
   async info(t) { await this.setT(t); return { status: this.status(), res: this.res }; }
 
   async record(id, r) {

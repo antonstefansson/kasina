@@ -113,7 +113,7 @@ function paint(){
   if(!user)return $('toast').hidden=true;
   const per=(x,on)=>{const out=hub.inv.find(i=>i.out&&i.uid===x.uid);return `<button class="per${on?' on':''}" data-p="user" data-u="${esc(x.uid)}"><span class="dot"></span><strong>${esc(x.name)}</strong><em>${app.tally(x.name)}</em><small>${out?'Boð sent':on?(x.play?'Í leik':'Laus'):'Ekki á síðunni'}</small></button>`};
   const inv=hub?.inv||[];
-  const run=hub?.open||[],rh=run.map(g=>`<button class="per${g.turn==='me'?' on':''}" data-p="open" data-x="${esc(g.t)}"><span></span><strong>${esc(g.name)}</strong><em></em><small>${TURN[g.turn]}</small></button>`).join('');
+  const run=hub?.open||[],rh=run.map(g=>`<button class="per${g.turn==='me'?' on':''}" data-p="open" data-x="${esc(g.t)}"><strong>${esc(g.name)}</strong><small>${TURN[g.turn]}</small></button>`).join('');
   $('runs').hidden=!run.length;if($('rlist').dataset.h!==rh){$('rlist').innerHTML=rh;$('rlist').dataset.h=rh}
   const h=!hub?'<p>Augnablik…</p>':(hub.online.map(x=>per(x,1)).join('')||'<p>Enginn annar er á síðunni núna.</p>')+(hub.met.length?'<h3>Hafa spilað við þig</h3>'+hub.met.map(x=>per(x,0)).join(''):'');
   if($('plist').dataset.h!==h){$('plist').innerHTML=h;$('plist').dataset.h=h}

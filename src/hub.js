@@ -168,10 +168,11 @@ export class Hub extends DurableObject {
   }
   result(id, r, uids) { this.save(id, r, uids); this.pushGames(...uids); }
   tick(s) {
+    const old = this.one('SELECT a, b FROM active WHERE t=?', s.t);
     if (!s.on || !s.uids.some(Boolean)) this.rows('DELETE FROM active WHERE t=?', s.t);
     else this.rows('INSERT OR REPLACE INTO active VALUES(?,?,?,?,?,?,?)', s.t, s.uids[0], s.names[0], s.uids[1], s.names[1], s.turn, Date.now());
     const on = this.online();
-    for (const u of new Set(s.uids)) if (u && this.ctx.getWebSockets(u).length) this.to(u, { hub: this.view(u, on) });
+    for (const u of new Set([...s.uids, old?.a, old?.b])) if (u && this.ctx.getWebSockets(u).length) this.to(u, { hub: this.view(u, on) });
   }
   // Sækir eldri leiki af borðum sem notandinn hefur spilað við. Nafnið í leiknum þarf að passa við aðganginn.
   async collect(uid, ts) {
@@ -225,6 +226,8 @@ export class Hub extends DurableObject {
       const ts = m.list.slice(0, 50).map(g => g?.t).filter(t => T.test(t));
       for (const t of ts) this.group(uid, t, '');
       await this.collect(uid, this.rows('SELECT t FROM groups WHERE uid=?', uid).map(g => g.t));
+      // Athugar hvort leikirnir á listanum séu enn í gangi
+      for (const { t } of this.rows('SELECT t FROM active WHERE a=? OR b=?', uid, uid)) this.tick((await this.env.TABLE.get(this.env.TABLE.idFromName(t)).info(t)).status);
       this.send(ws, { games: this.games(uid) });
       return this.all();
     }
