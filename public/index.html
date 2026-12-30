@@ -108,6 +108,12 @@ input,select{color-scheme:light;min-height:46px;width:100%;border:0;border-radiu
       <button id="free" class="soft" hidden>Losa borðið</button>
     </section>
     <section class="pane">
+      <h2>Spila við tölvuna</h2>
+      <label for="level">Styrkleiki<select id="level"><option value="0">Botti litli, léttur</option><option value="1" selected>Botti, venjulegur</option><option value="2">Botti stóri, erfiður</option></select></label>
+      <button id="bot">Byrja leik</button>
+      <button id="bresume" class="soft" hidden>Halda áfram með leikinn</button>
+    </section>
+    <section class="pane">
       <h2>Báðir á einum síma</h2>
       <label for="n0">Fyrri spilari<input id="n0" maxlength="16" autocomplete="off"></label>
       <label for="n1">Seinni spilari<input id="n1" maxlength="16" autocomplete="off"></label>

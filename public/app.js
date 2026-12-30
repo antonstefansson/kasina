@@ -13,7 +13,10 @@ const lab=v=>RK[v]||(v===14?'Á':+v);
 const svipp=n=>n+(n%10===1&&n%100!==11?' svippur':' svippir');
 const seat=()=>D?D.me:-1;
 const G=()=>mode==='loc'?L:D?.g;
-const view=()=>mode==='loc'?L.turn:seat();
+const view=()=>mode==='loc'?(L.bot?0:L.turn):seat();
+// Í símanum er pláss fyrir tvö spil: eitt á milli tveggja og eitt við tölvuna
+const BOTS=['Botti litli','Botti','Botti stóri'];
+const keep=()=>store.set(L.bot?'B':'L',L);
 const opts=()=>({target:+$('target').value,build:$('build').value==='1'});
 const nm=(i,d)=>$(i).value.trim().slice(0,16)||d;
 
@@ -81,7 +84,8 @@ const standing=g=>{const k=g.names.map(low).sort().join('|'),d=duels().find(x=>x
 /* Forsíða */
 function home(){
   const s=seat(),seats=D?.seats||[null,null],n=seats.filter(Boolean),full=n.length===2;
-  $('resume').hidden=!(L&&L.phase!=='done');
+  const open_=k=>{const g=store.get(k);return !!g&&g.phase!=='done'};
+  $('resume').hidden=!open_('L');$('bresume').hidden=!open_('B');
   const ready=!T||fresh;
   let m;
   if(err)m=err;
@@ -130,13 +134,13 @@ function draw(){
   $('hand').innerHTML=pass?'':g.hands[p].slice().sort((a,b)=>val(a)-val(b)).map(c=>`<button class="c${red(c)}${pick===c?' sel':''}" data-h="${c}" aria-pressed="${pick===c}" aria-label="${say(c)}">${face(c)}</button>`).join('');
   const idx=[...sel],take=mine&&pick&&canTake(g,pick,idx),bv=mine&&pick?buildVals(g,p,pick,idx):[],must=mustTake(g,p);
   const my=g.phase==='play'&&g.turn===p&&!pass;
-  $('who').textContent=my?(mode==='loc'?g.names[p]+' á leik':'Þú átt leik!'):g.names[o]+' á leik';
+  $('who').textContent=my?(mode==='loc'&&!g.bot?g.names[p]+' á leik':'Þú átt leik!'):g.names[o]+' á leik';
   $('turn').classList.toggle('my',my);$('hand').classList.toggle('off',!my);
   document.title=my&&mode==='on'?'Þú átt leik! Kasína':'Kasína';
   $('items').classList.toggle('many',g.table.reduce((s,t)=>s+t.cards.length,0)>5);
   let m;
   if(err)m=err;
-  else if(!mine)m=busy?'Augnablik…':g.turn===p?'Tengist…':'Bíddu eftir útspilinu';
+  else if(!mine)m=busy?'Augnablik…':g.turn===p?'Tengist…':g.bot?'Hugsar sig um…':'Bíddu eftir útspilinu';
   else if(!pick)m='Veldu spil af hendi';
   else if(!idx.length)m=must?'Þú átt bunka í borði, svo þú verður að taka eða byggja.':'Veldu spil úr borði, eða leggðu '+short(pick)+' út.';
   else if(take||bv.length)m='Valið: '+idx.map(i=>lab(itemVal(g.table[i]))).join(' + ')+(take&&withOwn(g,p,pick,idx).length>idx.length?'. Bunkinn þinn fylgir með.':'');
@@ -144,6 +148,7 @@ function draw(){
   else m=idx.map(i=>lab(itemVal(g.table[i]))).join(' + ')+' passar ekki við '+short(pick)+(val(pick)>10?' ('+val(pick)+')':val(pick)===1?' (14)':'');
   $('hint').textContent=m;
   $('acts').innerHTML=`<div><button data-a="take"${take?'':' disabled'}>Taka</button>${g.build?(bv.length?bv.map(v=>`<button data-a="build" data-v="${v}">Byggja ${lab(v)}</button>`).join(''):'<button disabled>Byggja</button>'):''}<button data-a="lay"${mine&&pick&&!idx.length&&!must?'':' disabled'}>Leggja út</button></div>`;
+  if(mode==='loc'&&g.bot)botGo();
   if(menu)over(menuHtml(g));
   else if(g.phase!=='play')over(sumHtml(g));
   else if(pass)over(`<h2>Réttu símann til: ${esc(g.names[g.turn])}</h2><p>${moveText(g)}</p><button data-a="ready">Ég er með símann, sýna spilin</button>`);
@@ -162,19 +167,45 @@ function showTake(g){
   const k=g.id+':'+g.rev,m=g.move,first=!seen.startsWith(g.id);
   if(k===seen)return;seen=k;
   clearTimeout(showT);$('show').hidden=true;
-  if(first||!m||m.act!=='take'||g.phase!=='play'||mode==='loc')return;
+  if(first||!m||m.act!=='take'||g.phase!=='play'||(mode==='loc'&&!g.bot))return;
   const big=c=>`<span class="c${red(c)}${worth(c)?' top':''}">${face(c)}${worth(c)?`<s>${worth(c)} stig</s>`:''}</span>`;
-  $('show').innerHTML=`<p>${m.p===seat()?'Þú tókst':esc(g.names[m.p])+' tók'}</p><div class="row"><div class="got">${m.cs.map(big).join('')}</div><p>með</p><div class="used">${big(m.card)}</div></div>${m.sweep?'<p class="sv">Svippur!</p>':''}`;
+  $('show').innerHTML=`<p>${m.p===view()?'Þú tókst':esc(g.names[m.p])+' tók'}</p><div class="row"><div class="got">${m.cs.map(big).join('')}</div><p>með</p><div class="used">${big(m.card)}</div></div>${m.sweep?'<p class="sv">Svippur!</p>':''}`;
   $('show').hidden=false;
-  showT=setTimeout(()=>{$('show').hidden=true},m.p===seat()?1800:3500);
+  showT=setTimeout(()=>{$('show').hidden=true},m.p===view()?1800:3500);
 }
+/* Tölvan */
+let think='',brain=null;
+const answers=new Map();
+async function ponder(g){
+  const q={k:g.id+g.rev,g,p:1,level:g.bot-1};
+  try{
+    if(!brain){brain=new Worker('/bot-worker.js',{type:'module'});brain.onmessage=e=>{answers.get(e.data.k)?.(e.data.m);answers.delete(e.data.k)}}
+    return await new Promise((ok,no)=>{answers.set(q.k,ok);brain.onerror=no;setTimeout(no,6000);brain.postMessage(q)});
+  }catch{brain?.terminate();brain=null;return (await import('./bot.js')).choose(g,1,q.level,300)}
+}
+async function botGo(){
+  const g=L,k=g.id+g.rev;
+  if(g.phase!=='play'||g.turn!==1||think===k)return;
+  think=k;
+  // Bíður á meðan þú sérð hvað þú tókst, svo útspilin renni ekki saman
+  const [m]=await Promise.all([ponder(g),new Promise(z=>setTimeout(z,g.move?.act==='take'&&g.move.p===0?2100:1300))]);
+  think='';
+  if(L!==g)return;
+  const n=play(g,1,...m);if(!n)return;
+  save(n);
+  const v=n.move,got=v.act==='take'?[v.card,...v.cs]:[];
+  if(v.sweep||got.includes('T10'))botSay('Takk fyrir mig!');
+}
+function botSay(e){if(mode!=='loc'||!L?.bot)return;pop('sayop',L.names[1]+': '+e)}
 /* Skilaboð */
 $('emo').innerHTML=EMOTES.map((e,i)=>`<button data-e="${i}">${e}</button>`).join('');
 const said={};
 function bubble({p,i}){
   if(mode!=='on'||!EMOTES[i])return;
-  const b=$(p===seat()?'sayme':'sayop');
-  b.hidden=true;b.textContent=(p===seat()?'':(D.seats[p]?.name||'')+': ')+EMOTES[i];
+  pop(p===seat()?'sayme':'sayop',(p===seat()?'':(D.seats[p]?.name||'')+': ')+EMOTES[i]);
+}
+function pop(id,t){
+  const b=$(id);b.hidden=true;b.textContent=t;
   void b.offsetWidth;b.hidden=false;
   clearTimeout(said[b.id]);said[b.id]=setTimeout(()=>{b.hidden=true},3200);
 }
@@ -206,7 +237,8 @@ async function cmd(m){
 }
 function save(ng){
   if(!ng)return;
-  err='';L=ng;store.set('L',L);if(ng.phase==='done'){ng.at=Date.now();record(ng)};pass=ng.phase==='play';draw();
+  err='';L=ng;if(ng.phase==='done'){ng.at=Date.now();if(!ng.bot||user)record(ng)}keep();pass=ng.phase==='play'&&!ng.bot;draw();
+  const v=ng.move;if(ng.bot&&v?.p===0&&v.act==='take'&&[v.card,...v.cs].includes('T10'))botSay(['Úff!','Heppni!','Pungur!'][Math.random()*3|0]);
 }
 const move=(a,idx=[],v)=>{const g=G();mode==='loc'?save(play(g,view(),pick,a,idx,v)):cmd({a:'play',card:pick,act:a,idx,v,rev:g.rev,id:g.id})};
 async function give(url,title,k){
@@ -224,11 +256,11 @@ const act={
   lay(){move('lay')},
   build(b){move('build',[...sel],+b.dataset.v)},
   next(){mode==='loc'?save(nextDeal(L)):cmd({a:'next',rev:D.g.rev,id:D.g.id})},
-  again(){mode==='loc'?save(newGame(L.names,L)):cmd({a:'again',id:D.g.id})},
+  again(){mode==='loc'?save({...newGame(L.names,L),...(L.bot&&{bot:L.bot})}):cmd({a:'again',id:D.g.id})},
   leave(){
     if(ask!=='leave'){ask='leave';return}
     ask='';menu=false;
-    if(mode==='loc'){L=null;store.set('L',null)}
+    if(mode==='loc'){store.set(L.bot?'B':'L',null);L=null}
     else cmd({a:'free'});
     mode='home';
   }
@@ -263,8 +295,13 @@ $('sit').onclick=async()=>{
 };
 $('new').onclick=()=>{setT(rnd());D=null;res={};mode='home';auto=true;connect();draw()};
 $('free').onclick=()=>{if(ask!=='free'){ask='free';return home()}ask='';cmd({a:'free'})};
-$('local').onclick=()=>{L=newGame([nm('n0','Spilari 1'),nm('n1','Spilari 2')],opts());store.set('L',L);mode='loc';pass=true;err='';menu=false;draw()};
-$('resume').onclick=()=>{mode='loc';pass=L.phase==='play';err='';draw()};
+$('local').onclick=()=>{L=newGame([nm('n0','Spilari 1'),nm('n1','Spilari 2')],opts());keep();mode='loc';pass=true;err='';menu=false;draw()};
+$('bot').onclick=()=>{
+  const lv=+$('level').value,me=user?.name||$('myname').value.trim().slice(0,16)||'Þú';
+  store.set('level',lv);L={...newGame([me,BOTS[lv]],opts()),bot:lv+1};keep();mode='loc';pass=false;err='';menu=false;draw();
+};
+$('bresume').onclick=()=>{L=store.get('B');mode='loc';pass=false;err='';menu=false;think='';draw()};
+$('resume').onclick=()=>{L=store.get('L');mode='loc';pass=L.phase==='play';err='';draw()};
 
 /* Tenging: hlekkurinn #borð opnar borðið, #borð.lykill opnar líka sætið */
 const rnd=()=>[...crypto.getRandomValues(new Uint8Array(20))].map(b=>(b%32).toString(32)).join('');
@@ -311,7 +348,7 @@ document.addEventListener('visibilitychange',()=>{if(ws?.readyState===1)ws.send(
 addEventListener('hashchange',()=>{if(fromHash()){D=null;res={};mode='home';auto=true;connect()}draw()});
 
 $('myname').value=store.get('name')||'';
-L=store.get('L');
+{const v=store.get('level');if(v!==null)$('level').value=v}
 fromHash();
 function openT(t){
   menu=false;ask='';err='';

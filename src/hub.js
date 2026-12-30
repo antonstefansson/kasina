@@ -70,6 +70,7 @@ export class Hub extends DurableObject {
     name = cleanName(name);
     if (!name || !PW.test(pw)) return { err: 'name' };
     if (this.over('up:' + ip, 10, 36e5) || this.one('SELECT COUNT(*) n FROM users').n >= 2000) return { err: 'slow' };
+    if (/^botti( litli| stóri)?$/.test(name.toLowerCase())) return { err: 'taken' };
     const lname = name.toLowerCase(), salt = b64u(crypto.getRandomValues(new Uint8Array(16))), hash = await stretch(pw, salt);
     if (this.one('SELECT 1 FROM users WHERE lname=?', lname)) return { err: 'taken' };
     const uid = rnd(), code = rnd(12);

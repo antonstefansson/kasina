@@ -79,3 +79,15 @@ test('slembileikir klárast með réttum stigum', () => {
     }
   }
 });
+test('tölvan spilar alltaf löglega og sér ekki falin spil', async () => {
+  const { choose, moves } = await import('../public/bot.js');
+  for (let n = 0; n < 12; n++) {
+    let g = newGame(['a', 'b'], { target: 21, build: n % 2 === 0 });
+    while (g.phase !== 'done') {
+      if (g.phase === 'sum') { g = nextDeal(g); continue; }
+      const hid = JSON.parse(JSON.stringify(g)); hid.hands[1 - g.turn].fill(null); hid.deck.fill(null);
+      const m = choose(hid, g.turn, n % 3, 5);
+      g = play(g, g.turn, ...m); assert(g);
+    }
+  }
+});

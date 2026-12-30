@@ -18,6 +18,7 @@ Kasína fyrir tvo, hvor í sínum síma. Enginn þarf aðgang, bara hlekk á bor
 
 - `public/engine.js`: reglurnar og stigin, bæði fyrir vafra og þjón
 - `public/app.js`: leikurinn og forsíðan
+- `public/bot.js`: tölvuspilarinn, keyrir í símanum
 - `public/people.js`: aðgangar, hverjir eru á síðunni, boð og tilkynningar
 - `public/sw.js`: tekur við tilkynningum
 - `src/index.js`: tekur við beiðnum og athugar innskráningu
