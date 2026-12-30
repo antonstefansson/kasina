@@ -68,7 +68,7 @@ export class Table extends DurableObject {
   view(a) {
     const me = this.seat(a), g = this.s.g, hide = a => a.map(() => 0);
     return {
-      me, name: this.name, seats: this.s.seats.map(x => x && { name: x.name, acct: !!x.uid }),
+      me, name: this.name, seats: this.s.seats.map(x => x && { name: x.name, acct: !!x.uid, ...(me >= 0 && a.uid && x.uid && { uid: x.uid }) }),
       g: g && { ...g, deck: hide(g.deck), taken: g.taken.map(hide), hands: g.hands.map((h, i) => (i === me ? h : hide(h))) },
     };
   }

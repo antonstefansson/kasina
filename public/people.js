@@ -2,11 +2,12 @@
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const FAIL='Náði ekki sambandi. Athugaðu nettenginguna og reyndu aftur.';
 const ERR={name:'Nafnið þarf að vera 2 til 16 stafir.',taken:'Þetta nafn er frátekið. Prófaðu annað.',login:'Nafnið eða lykilorðið er ekki rétt.',code:'Nafnið eða kóðinn er ekki réttur.',
-  slow:'Of margar tilraunir. Bíddu í nokkrar mínútur.',gone:'Boðið er ekki lengur í gildi.',busy:'Aðrir eru í miðjum leik við þetta borð. Reyndu aftur þegar þeir eru búnir.',push:'Tilkynningin komst ekki til skila. Slökktu og kveiktu aftur á tilkynningum.'};
+  away:'Hann er ekki á síðunni og þið hafið ekki spilað saman.',slow:'Of margar tilraunir. Bíddu í nokkrar mínútur.',gone:'Boðið er ekki lengur í gildi.',busy:'Aðrir eru í miðjum leik við þetta borð. Reyndu aftur þegar þeir eru búnir.',push:'Tilkynningin komst ekki til skila. Slökktu og kveiktu aftur á tilkynningum.'};
 const say=e=>e?ERR[e]||'Þetta var ekki hægt. Reyndu aftur.':'';
 export let user=null,games=null;
 let app,hub=null,ws=null,tries=0,retry=0,pong=0,seq=0,kind='in',amsg='',sure=false,pushOn=false,pmsg='',prompt_=null;
 const wait=new Map();
+let first=/^#s\.([0-9a-v]{20})$/.exec(location.hash)?.[1]||'';
 
 /* Aðgangur */
 async function stretch(name,pw){
@@ -55,7 +56,7 @@ async function logout(){
   await dropPush();await api('logout');gone();
 }
 function gone(){
-  user=null;hub=null;games=null;clearTimeout(retry);if(ws){ws.onclose=null;ws.close();ws=null}
+  user=null;hub=null;games=null;closeChat();clearTimeout(retry);if(ws){ws.onclose=null;ws.close();ws=null}
   app.onLogout();paint();
 }
 
@@ -64,14 +65,19 @@ function connect(){
   clearTimeout(retry);if(!user)return;
   if(ws){ws.onclose=ws.onmessage=null;ws.close()}
   const s=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws/hub');
-  s.onopen=()=>{tries=0;tell();send({a:'groups',list:app.groups()})};
+  s.onopen=()=>{tries=0;if(th)ask({a:'thread',uid:th.uid});tell();send({a:'groups',list:app.groups()})};
   s.onmessage=e=>{
     if(e.data==='pong'){clearTimeout(pong);pong=0;return}
     const m=JSON.parse(e.data);
     if(m.hub){hub=m.hub;user=hub.me;paint();app.redraw()}
     if(m.games){games=m.games;app.onGames();paint()}
+    if(m.hub&&first){const u=first;first='';openChat(u)}
+    if(m.thread)gotThread(m.thread);
+    if(m.msg)gotMsg(m.msg);
+    if(m.unmsg&&th){th.list=th.list.filter(x=>x.id!==m.unmsg);lines()}
     if(m.note)note(esc(m.note));
     if(m.go){
+      $('toast').dataset.k='';$('toast').hidden=true;
       if(!m.by||app.free())app.open(m.go);
       else note(esc(m.by)+' þáði boðið og leikurinn er byrjaður',`<button data-p="open" data-x="${esc(m.go)}">Opna</button>`);
       if($('dlg').dataset.k==='inv')closeDlg();
@@ -111,7 +117,7 @@ function paint(){
   $('home').classList.toggle('linked',!user&&app.linked());
   $('amsg').textContent=amsg;
   if(!user)return $('toast').hidden=true;
-  const per=(x,on)=>{const out=hub.inv.find(i=>i.out&&i.uid===x.uid);return `<button class="per${on?' on':''}" data-p="user" data-u="${esc(x.uid)}"><span class="dot"></span><strong>${esc(x.name)}</strong><em>${app.tally(x.name)}</em><small>${out?'Boð sent':on?(x.play?'Í leik':'Laus'):'Ekki á síðunni'}</small></button>`};
+  const per=(x,on)=>{const nu=hub.unread[x.uid];const out=hub.inv.find(i=>i.out&&i.uid===x.uid);return `<button class="per${on?' on':''}" data-p="user" data-u="${esc(x.uid)}"><span class="dot"></span><strong>${esc(x.name)}</strong><em>${app.tally(x.name)}</em><small>${nu?`<mark>${nu} ný</mark>`:out?'Boð sent':on?(x.play?'Í leik':'Laus'):'Ekki á síðunni'}</small></button>`};
   const inv=hub?.inv||[];
   const run=hub?.open||[],rh=run.map(g=>`<button class="per${g.turn==='me'?' on':''}" data-p="open" data-x="${esc(g.t)}"><strong>${esc(g.name)}</strong><small>${TURN[g.turn]}</small></button>`).join('');
   $('runs').hidden=!run.length;if($('rlist').dataset.h!==rh){$('rlist').innerHTML=rh;$('rlist').dataset.h=rh}
@@ -132,21 +138,74 @@ function paint(){
   else if($('toast').dataset.k!=='note'){$('toast').hidden=true;$('toast').dataset.k=''}
 }
 let noteT=0;
-function note(html,btn=''){
+function note(html,btn='',ms=0){
   $('toast').dataset.k='note';$('toast').innerHTML=`<p>${html}</p>${btn?`<div>${btn}</div>`:''}`;$('toast').hidden=false;
-  clearTimeout(noteT);noteT=setTimeout(()=>{if($('toast').dataset.k==='note'){$('toast').dataset.k='';$('toast').hidden=true;paint()}},btn?15000:5000);
+  clearTimeout(noteT);noteT=setTimeout(()=>{if($('toast').dataset.k==='note'){$('toast').dataset.k='';$('toast').hidden=true;paint()}},ms||(btn?15000:5000));
 }
 function dialog(h,k=''){$('dlg').innerHTML='<div>'+h+'</div>';$('dlg').dataset.k=k;$('dlg').hidden=false;$('dlg').querySelector('button,select')?.focus()}
 function closeDlg(){$('dlg').hidden=true;$('dlg').innerHTML='';$('dlg').dataset.k=''}
 function userDlg(uid){
   const x=[...hub.online,...hub.met].find(y=>y.uid===uid);if(!x)return;
   const out=hub.inv.find(i=>i.out&&i.uid===uid),on=hub.online.includes(x);
-  if(out)return dialog(`<h2>${esc(x.name)}</h2><p>Boðið þitt bíður eftir svari.</p><button data-p="cancel" data-i="${esc(out.id)}">Hætta við boðið</button><button class="soft" data-p="close">Loka</button>`,'inv');
+  const cb=`<button${hub.unread[uid]?'':' class="soft"'} data-p="chat" data-u="${esc(uid)}">Spjall${hub.unread[uid]?` (${hub.unread[uid]} ný)`:''}</button>`;
+  if(out)return dialog(`<h2>${esc(x.name)}</h2>${cb}<p>Boðið þitt bíður eftir svari.</p><button data-p="cancel" data-i="${esc(out.id)}">Hætta við boðið</button><button class="soft" data-p="close">Loka</button>`,'inv');
   const o=app.opts(),run=hub.open.find(g=>g.uid===uid),st=app.versus(x.name);
-  if(run)return dialog(`<h2>${esc(x.name)}</h2>${st}<p>${TURN[run.turn]}.</p><button data-p="open" data-x="${esc(run.t)}">Halda áfram í leiknum</button><button class="soft" data-p="close">Loka</button>`,'inv');
-  dialog(`<h2>${esc(x.name)}</h2>${st}<h3>Bjóða í leik</h3>${on?'':'<p>Er ekki á síðunni núna. Boðið fer sem tilkynning ef kveikt er á þeim, og gildir í sólarhring.</p>'}
+  if(run)return dialog(`<h2>${esc(x.name)}</h2>${st}<p>${TURN[run.turn]}.</p><button data-p="open" data-x="${esc(run.t)}">Halda áfram í leiknum</button>${cb}<button class="soft" data-p="close">Loka</button>`,'inv');
+  dialog(`<h2>${esc(x.name)}</h2>${st}${cb}<h3>Bjóða í leik</h3>${on?'':'<p>Er ekki á síðunni núna. Boðið fer sem tilkynning ef kveikt er á þeim, og gildir í sólarhring.</p>'}
     <div class="opts"><label for="it">Spilað upp í<select id="it">${[21,31,51].map(n=>`<option${n===o.target?' selected':''}>${n}</option>`).join('')}</select></label><label for="ib">Má byggja?<select id="ib"><option value="1">Já</option><option value="0"${o.build?'':' selected'}>Nei</option></select></label></div>
     <p id="imsg" role="status"></p><button data-p="invite" data-u="${esc(uid)}">Senda boð</button><button class="soft" data-p="close">Hætta við</button>`,'inv');
+}
+
+/* Spjall */
+let th=null;
+const day=t=>new Date(t).toDateString(),MON=['jan.','feb.','mars','apríl','maí','júní','júlí','ágúst','sept.','okt.','nóv.','des.'];
+const dayName=t=>{const d=new Date(t);return day(t)===day(Date.now())?'Í dag':day(t)===day(Date.now()-864e5)?'Í gær':d.getDate()+'. '+MON[d.getMonth()]+(d.getFullYear()===new Date().getFullYear()?'':' '+d.getFullYear())};
+const hm=t=>{const d=new Date(t);return d.getHours()+':'+String(d.getMinutes()).padStart(2,'0')};
+export const unread=uid=>hub?.unread[uid]||0;
+export function openChat(uid){
+  if(!hub||!uid)return;
+  closeDlg();if($('toast').dataset.k==='note'){$('toast').dataset.k='';$('toast').hidden=true}
+  const x=[...hub.online,...hub.met].find(y=>y.uid===uid);
+  th={uid,name:x?.name||'',list:null,more:false,pick:0};
+  $('ctext').value=drafts[uid]||'';$('cerr').textContent='';$('chat').hidden=false;fit();lines();
+  ask({a:'thread',uid}).then(e=>{if(e&&th?.uid===uid)$('cerr').textContent=e});
+}
+const drafts={};
+function closeChat(){if(th)drafts[th.uid]=$('ctext').value;th=null;$('chat').hidden=true;$('ctext').blur()}
+function gotThread(t){
+  if(th?.uid!==t.uid)return;
+  const box=$('clist'),h=box.scrollHeight-box.scrollTop;
+  th.name=t.name;th.more=t.more;th.list=t.old?[...t.list,...(th.list||[])]:t.list;lines();
+  box.scrollTop=t.old?box.scrollHeight-h:box.scrollHeight;
+}
+function gotMsg(m){
+  if(th?.uid===m.uid&&th.list){
+    const box=$('clist'),low=box.scrollHeight-box.scrollTop-box.clientHeight<120;
+    if(!th.list.some(x=>x.id===m.id))th.list.push(m);lines();if(low||m.me)box.scrollTop=box.scrollHeight;
+    if(!m.me&&!document.hidden)send({a:'read',uid:m.uid});
+  }else if(!m.me)note(`<strong>${esc(m.name)}</strong><br>${esc(m.text.length>120?m.text.slice(0,117)+'…':m.text)}`,`<button data-p="chat" data-u="${esc(m.uid)}">Svara</button>`,7000);
+}
+function lines(){
+  $('cname').textContent=th.name;let d='';
+  $('clist').innerHTML=!th.list?'<p class="cday">Sæki spjallið…</p>':(th.more?'<button class="soft" data-p="older">Sýna eldri</button>':'')+(th.list.map(x=>{
+    const n=day(x.at)===d?'':`<p class="cday">${dayName(x.at)}</p>`;d=day(x.at);
+    const big=/^(\p{Extended_Pictographic}|\uFE0F|\u200D|\s){1,12}$/u.test(x.text);
+    return n+`<div class="cm${x.me?' me':''}${big?' big':''}"${x.me?` data-p="cpick" data-i="${+x.id}" tabindex="0"`:''}><span>${esc(x.text)}</span><small>${hm(x.at)}</small></div>`+(th.pick===x.id?`<button class="link cdel" data-p="unsay" data-i="${+x.id}">Eyða skilaboðum</button>`:'');
+  }).join('')||'<p class="cday">Engin skilaboð enn. Segðu eitthvað!</p>');
+}
+async function say_(e){
+  e?.preventDefault();const text=$('ctext').value.trim();if(!text||!th)return;
+  const u=th.uid;$('csend').disabled=true;$('cerr').textContent='';
+  const er=await ask({a:'say',uid:u,text});$('csend').disabled=false;
+  if(er){$('cerr').textContent=er;return}
+  drafts[u]='';if(th?.uid===u&&$('ctext').value.trim()===text)$('ctext').value='';grow();$('ctext').focus();
+}
+function grow(){const t=$('ctext');t.style.height='auto';t.style.height=Math.min(130,t.scrollHeight)+'px'}
+// Heldur skrifreitnum fyrir ofan lyklaborðið
+function fit(){
+  const v=window.visualViewport;if($('chat').hidden)return;
+  $('chat').style.height=(v?v.height:innerHeight)+'px';$('chat').style.top=(v?v.offsetTop:0)+'px';
+  $('clist').scrollTop=$('clist').scrollHeight;
 }
 
 /* Tilkynningar */
@@ -176,6 +235,8 @@ async function dropPush(){
 }
 
 const act={
+  chat:b=>openChat(b.dataset.u),cclose:()=>{closeChat();app.redraw()},older:()=>ask({a:'thread',uid:th.uid,before:th.list[0]?.id}),
+  cpick:b=>{const i=+b.dataset.i;th.pick=th.pick===i?0:i;lines()},async unsay(b){const e=await ask({a:'unsay',id:+b.dataset.i});if(e)$('cerr').textContent=e},
   close:closeDlg,user:b=>userDlg(b.dataset.u),
   open:b=>{closeDlg();$('toast').dataset.k='';$('toast').hidden=true;app.open(b.dataset.x)},
   async invite(b){
@@ -195,11 +256,13 @@ export async function start(a){
   app=a;setKind('in');
   $('af').onsubmit=submit;$('aup').onclick=()=>setKind('up');$('ain').onclick=()=>setKind('in');$('arec').onclick=()=>setKind('rec');
   document.addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(b&&!b.disabled)act[b.dataset.p]?.(b);if(!b||b.dataset.p!=='erase')if(sure){sure=false;paint()}});
-  document.addEventListener('visibilitychange',()=>{tell();check()});addEventListener('online',check);setInterval(check,25000);setInterval(()=>{if(!document.hidden)send({a:'who'})},60000);
+  $('cform').onsubmit=say_;$('ctext').oninput=grow;$('ctext').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(pointer:fine)').matches)say_(e)};
+  window.visualViewport?.addEventListener('resize',fit);window.visualViewport?.addEventListener('scroll',fit);
+  document.addEventListener('visibilitychange',()=>{tell();check();if(th&&!document.hidden)ask({a:'thread',uid:th.uid})});addEventListener('online',check);setInterval(check,25000);setInterval(()=>{if(!document.hidden)send({a:'who'})},60000);
   addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;paint()});
   if('serviceWorker'in navigator){
     navigator.serviceWorker.register('/sw.js').catch(()=>{});
-    navigator.serviceWorker.addEventListener('message',e=>{const t=/#([0-9a-v]{20})$/.exec(e.data?.url||'')?.[1];if(t)app.open(t);else app.home()});
+    navigator.serviceWorker.addEventListener('message',e=>{const s=/#s\.([0-9a-v]{20})$/.exec(e.data?.url||'')?.[1];if(s){if(hub)openChat(s);else first=s;return}const t=/#([0-9a-v]{20})$/.exec(e.data?.url||'')?.[1];if(t)app.open(t);else app.home()});
   }
   try{const r=await(await fetch('/api/me')).json();if(r.name)signedIn(r.name)}catch{}
 }

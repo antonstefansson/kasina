@@ -38,6 +38,9 @@ export class Hub extends DurableObject {
       CREATE INDEX IF NOT EXISTS games_a ON games(a, at);
       CREATE INDEX IF NOT EXISTS games_b ON games(b, at);
       CREATE TABLE IF NOT EXISTS active(t TEXT PRIMARY KEY, a TEXT, an TEXT, b TEXT, bn TEXT, turn INTEGER, at INTEGER);
+      CREATE TABLE IF NOT EXISTS msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT, a TEXT, b TEXT, text TEXT, at INTEGER, seen INTEGER DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS msgs_k ON msgs(k, id);
+      CREATE INDEX IF NOT EXISTS msgs_b ON msgs(b, seen);
       CREATE TABLE IF NOT EXISTS seen(t TEXT, uid TEXT, PRIMARY KEY(t, uid));
     `);
     this.hits = new Map();
@@ -150,7 +153,8 @@ export class Hub extends DurableObject {
     return {
       me: { uid, name: me.name }, vapid: this.vapid.pub,
       online: [...on].filter(([id]) => id !== uid).map(([id, play]) => ({ uid: id, name: nm(id), play })).sort(by),
-      met: this.rows('SELECT u.id uid, u.name FROM met m JOIN users u ON u.id=m.b WHERE m.a=? ORDER BY m.at DESC LIMIT 50', uid).filter(x => !on.has(x.uid)).sort(by),
+      unread: Object.fromEntries(this.rows('SELECT a, COUNT(*) n FROM msgs WHERE b=? AND seen=0 GROUP BY a', uid).map(r => [r.a, r.n])),
+      met: this.rows('SELECT id uid, name FROM users WHERE id IN (SELECT b FROM met WHERE a=?1 UNION SELECT a FROM msgs WHERE b=?1 UNION SELECT b FROM msgs WHERE a=?1) LIMIT 100', uid).filter(x => !on.has(x.uid)).sort(by),
       inv: this.rows('SELECT * FROM invites WHERE a=? OR b=? ORDER BY at', uid, uid).map(i => ({ id: i.id, out: i.a === uid, uid: i.a === uid ? i.b : i.a, name: nm(i.a === uid ? i.b : i.a), opts: JSON.parse(i.opts) })),
       open: this.rows('SELECT * FROM active WHERE a=? OR b=? ORDER BY at DESC LIMIT 30', uid, uid).map(r => { const i = r.a === uid ? 0 : 1; return { t: r.t, uid: i ? r.a : r.b, name: i ? r.an : r.bn, turn: r.turn < 0 ? 'sum' : r.turn === i ? 'me' : 'them' }; }),
     };
@@ -248,6 +252,7 @@ export class Hub extends DurableObject {
       this.rows('UPDATE games SET del=1 WHERE id=?', String(m.id));
       return this.pushGames(g.a, g.b);
     }
+    if (['thread', 'say', 'read', 'unsay'].includes(m.a)) return this.chat(uid, m, ws);
     if (m.a === 'invite') return this.invite(uid, m);
     if (m.a === 'cancel') { this.rows('DELETE FROM invites WHERE id=? AND a=?', String(m.id), uid); return this.all(); }
     if (m.a === 'answer') return this.answer(uid, m);
@@ -263,7 +268,7 @@ export class Hub extends DurableObject {
       return (await this.push(uid, { title: 'Kasína', body: 'Tilkynningar virka!', url: '/', tag: 'test' })) ? undefined : 'push';
     }
     if (m.a === 'erase') {
-      for (const [q, n] of [['DELETE FROM groups WHERE uid=?', 1], ['DELETE FROM met WHERE a=? OR b=?', 2], ['DELETE FROM invites WHERE a=? OR b=?', 2], ['DELETE FROM seen WHERE uid=?', 1], ['DELETE FROM users WHERE id=?', 1]]) this.rows(q, ...Array(n).fill(uid));
+      for (const [q, n] of [['DELETE FROM groups WHERE uid=?', 1], ['DELETE FROM met WHERE a=? OR b=?', 2], ['DELETE FROM invites WHERE a=? OR b=?', 2], ['DELETE FROM seen WHERE uid=?', 1], ['DELETE FROM msgs WHERE a=? OR b=?', 2], ['DELETE FROM users WHERE id=?', 1]]) this.rows(q, ...Array(n).fill(uid));
       this.rows("UPDATE games SET a='' WHERE a=?", uid); this.rows("UPDATE games SET b='' WHERE b=?", uid); this.rows("DELETE FROM games WHERE a='' AND b=''");
       this.drop(uid);
       return this.all();
@@ -278,11 +283,49 @@ export class Hub extends DurableObject {
     this.rows('DELETE FROM groups WHERE uid=? AND t NOT IN (SELECT t FROM groups WHERE uid=? ORDER BY at DESC LIMIT 50)', uid, uid);
   }
 
+  /* Spjall milli tveggja */
+  knows(a, b) { return !!this.one('SELECT 1 FROM met WHERE a=?1 AND b=?2 UNION ALL SELECT 1 FROM msgs WHERE a=?2 AND b=?1 LIMIT 1', a, b); }
+  chat(uid, m, ws) {
+    if (m.a === 'unsay') {
+      const x = this.one('SELECT a, b FROM msgs WHERE id=? AND a=?', Number(m.id) || 0, uid);
+      if (!x) return 'bad';
+      this.rows('DELETE FROM msgs WHERE id=?', Number(m.id));
+      this.to(x.a, { unmsg: Number(m.id) }); this.to(x.b, { unmsg: Number(m.id) });
+      return this.fresh(x.b);
+    }
+    const to = this.one('SELECT id, name FROM users WHERE id=?', String(m.uid));
+    if (!to || to.id === uid) return 'bad';
+    const k = [uid, to.id].sort().join('.'), out = (x, me) => ({ id: x.id, me: x.a === me, text: x.text, at: x.at });
+    if (m.a === 'say') {
+      const text = String(m.text ?? '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1000);
+      if (!text) return 'bad';
+      if (!this.here(to.id) && !this.knows(uid, to.id)) return 'away';
+      if (this.over('say:' + uid, 40, 6e4)) return 'slow';
+      const at = Date.now();
+      const { id } = this.one('INSERT INTO msgs(k, a, b, text, at) VALUES(?,?,?,?,?) RETURNING id', k, uid, to.id, text, at);
+      // Geymir síðustu 500 skilaboðin í hverjum þræði
+      this.rows('DELETE FROM msgs WHERE k=? AND id <= COALESCE((SELECT id FROM msgs WHERE k=? ORDER BY id DESC LIMIT 1 OFFSET 500), 0)', k, k);
+      const name = this.one('SELECT name FROM users WHERE id=?', uid).name, x = { id, a: uid, text, at };
+      this.to(uid, { msg: { uid: to.id, name: to.name, ...out(x, uid) } });
+      this.to(to.id, { msg: { uid, name, ...out(x, to.id) } });
+      this.fresh(to.id);
+      if (!this.here(to.id)) this.ctx.waitUntil(this.push(to.id, { title: name, body: text.length > 160 ? text.slice(0, 157) + '…' : text, url: '/#s.' + uid, tag: 's' + uid }));
+      return;
+    }
+    if (m.a === 'thread') {
+      const before = Number(m.before) || Number.MAX_SAFE_INTEGER, l = this.rows('SELECT * FROM msgs WHERE k=? AND id<? ORDER BY id DESC LIMIT 51', k, before);
+      this.send(ws, { thread: { uid: to.id, name: to.name, old: !!m.before, more: l.length > 50, list: l.slice(0, 50).reverse().map(x => out(x, uid)) } });
+    }
+    this.rows('UPDATE msgs SET seen=1 WHERE k=? AND b=? AND seen=0', k, uid);
+    this.fresh(uid);
+  }
+  fresh(uid) { if (this.ctx.getWebSockets(uid).length) this.to(uid, { hub: this.view(uid, this.online()) }); }
+
   /* Boð í leik */
   async invite(uid, m) {
     const to = this.one('SELECT id, name FROM users WHERE id=?', String(m.uid)), me = this.one('SELECT name FROM users WHERE id=?', uid);
     if (!to || !me || to.id === uid) return 'bad';
-    if (!this.here(to.id) && !this.one('SELECT 1 FROM met WHERE a=? AND b=?', uid, to.id)) return 'gone';
+    if (!this.here(to.id) && !this.knows(uid, to.id)) return 'gone';
     if (this.over('inv:' + uid, 30, 36e5)) return 'slow';
     const k = [uid, to.id].sort().join('.'), name = me.name + ' og ' + to.name;
     let t = this.one('SELECT t FROM pairs WHERE k=?', k)?.t;
