@@ -18,7 +18,11 @@ async function stretch(pw, salt) {
   const k = await crypto.subtle.importKey('raw', unb64u(pw), 'PBKDF2', false, ['deriveBits']);
   return b64u(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64u(salt), iterations: 5000 }, k, 256));
 }
-const PW = /^[A-Za-z0-9_-]{43}$/;
+const PW = /^[A-Za-z0-9_-]{43}$/, B64 = /^[A-Za-z0-9_-]+$/, SEALED = /^e1\.[A-Za-z0-9_-]{38,8000}$/;
+// Opinber lykill og læstar útgáfur af einkalyklinum. Þjónninn getur ekki opnað þær.
+const okKeys = k => /^[A-Za-z0-9_-]{87}$/.test(k?.pub) && [k.wrap, k.rwrap].every(x => typeof x === 'string' && x.length > 100 && x.length < 600 && B64.test(x));
+// Nýir kóðar koma sem afleidd tala úr vafranum. Eldri kóðar voru 12 stafir.
+const recHash = c => sha(PW.test(c) ? c : String(c ?? '').toLowerCase().replace(/[^0-9a-v]/g, ''));
 
 // Einn staður fyrir alla: aðgangar, hverjir eru á síðunni, boð og tilkynningar.
 export class Hub extends DurableObject {
@@ -41,6 +45,7 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT, a TEXT, b TEXT, text TEXT, at INTEGER, seen INTEGER DEFAULT 0);
       CREATE INDEX IF NOT EXISTS msgs_k ON msgs(k, id);
       CREATE INDEX IF NOT EXISTS msgs_b ON msgs(b, seen);
+      CREATE TABLE IF NOT EXISTS ekeys(uid TEXT PRIMARY KEY, pub TEXT, wrap TEXT, rwrap TEXT, at INTEGER);
       CREATE TABLE IF NOT EXISTS seen(t TEXT, uid TEXT, PRIMARY KEY(t, uid));
     `);
     this.hits = new Map();
@@ -69,16 +74,20 @@ export class Hub extends DurableObject {
     this.rows('INSERT INTO sessions VALUES(?,?,?)', await sha(token), uid, Date.now() + YEAR);
     return token;
   }
-  async signup({ name, pw, ip }) {
+  pub(uid) { return this.one('SELECT pub FROM ekeys WHERE uid=?', uid)?.pub || ''; }
+  setKeys(uid, k) { this.rows('INSERT OR REPLACE INTO ekeys VALUES(?,?,?,?,?)', uid, k.pub, k.wrap, k.rwrap, Date.now()); }
+  async signup({ name, pw, rec, keys, ip }) {
     name = cleanName(name);
-    if (!name || !PW.test(pw)) return { err: 'name' };
+    if (!name) return { err: 'name' };
+    if (!PW.test(pw) || !PW.test(rec) || !okKeys(keys)) return { err: 'bad' };
     if (this.over('up:' + ip, 10, 36e5) || this.one('SELECT COUNT(*) n FROM users').n >= 2000) return { err: 'slow' };
     if (/^botti( litli| stóri)?$/.test(name.toLowerCase())) return { err: 'taken' };
     const lname = name.toLowerCase(), salt = b64u(crypto.getRandomValues(new Uint8Array(16))), hash = await stretch(pw, salt);
     if (this.one('SELECT 1 FROM users WHERE lname=?', lname)) return { err: 'taken' };
-    const uid = rnd(), code = rnd(12);
-    this.rows('INSERT INTO users VALUES(?,?,?,?,?,?,?)', uid, name, lname, salt, hash, await sha(code), Date.now());
-    return { token: await this.session(uid), name, code };
+    const uid = rnd();
+    this.rows('INSERT INTO users VALUES(?,?,?,?,?,?,?)', uid, name, lname, salt, hash, await sha(rec), Date.now());
+    this.setKeys(uid, keys);
+    return { token: await this.session(uid), name, uid };
   }
   async login({ name, pw, ip }) {
     const lname = cleanName(name).toLowerCase();
@@ -88,19 +97,41 @@ export class Hub extends DurableObject {
     const h = await stretch(pw, u?.salt || 'AAAAAAAAAAAAAAAAAAAAAA');
     if (!u || !same(h, u.hash)) return { err: 'login' };
     this.hits.delete('in:' + lname);
-    return { token: await this.session(u.id), name: u.name };
+    return { token: await this.session(u.id), name: u.name, uid: u.id, keys: this.one('SELECT pub, wrap FROM ekeys WHERE uid=?', u.id) || null };
   }
-  async recover({ name, code, pw, ip }) {
+  // Innskráður notandi opnar spjallið í nýju tæki, eða kveikir á því í fyrsta sinn (keys)
+  async unlock({ uid, pw, rec, keys }) {
+    if (this.over('un:' + uid, 12, 9e5)) return { err: 'slow' };
+    const u = this.one('SELECT * FROM users WHERE id=?', uid);
+    if (!u || !PW.test(pw) || !same(await stretch(pw, u.salt), u.hash)) return { err: 'pw' };
+    const have = this.one('SELECT pub, wrap FROM ekeys WHERE uid=?', uid);
+    if (have || !keys) return { uid, keys: have || null };
+    if (!okKeys(keys) || !PW.test(rec)) return { err: 'bad' };
+    this.setKeys(uid, keys);
+    this.rows('UPDATE users SET rec=? WHERE id=?', await sha(rec), uid);
+    this.all();
+    return { uid, made: true };
+  }
+  async recstart({ name, code, ip }) {
     const lname = cleanName(name).toLowerCase();
-    if (!lname || !PW.test(pw)) return { err: 'code' };
+    if (!lname) return { err: 'code' };
+    if (this.over('ip:' + ip, 40, 9e5) || this.over('re:' + lname, 12, 9e5)) return { err: 'slow' };
+    const u = this.one('SELECT * FROM users WHERE lname=?', lname), h = await recHash(code);
+    if (!u || !same(h, u.rec)) return { err: 'code' };
+    return { keys: this.one('SELECT pub, rwrap FROM ekeys WHERE uid=?', u.id) || null };
+  }
+  async recover({ name, code, pw, rec, keys, ip }) {
+    const lname = cleanName(name).toLowerCase();
+    if (!lname || !PW.test(pw) || !PW.test(rec) || !okKeys(keys)) return { err: 'code' };
     if (this.over('ip:' + ip, 40, 9e5) || this.over('re:' + lname, 12, 9e5)) return { err: 'slow' };
     const u = this.one('SELECT * FROM users WHERE lname=?', lname);
-    const h = await sha(String(code ?? '').toLowerCase().replace(/[^0-9a-v]/g, ''));
+    const h = await recHash(code);
     if (!u || !same(h, u.rec)) return { err: 'code' };
-    const salt = b64u(crypto.getRandomValues(new Uint8Array(16))), next = rnd(12);
-    this.rows('UPDATE users SET salt=?, hash=?, rec=? WHERE id=?', salt, await stretch(pw, salt), await sha(next), u.id);
+    const salt = b64u(crypto.getRandomValues(new Uint8Array(16)));
+    this.rows('UPDATE users SET salt=?, hash=?, rec=? WHERE id=?', salt, await stretch(pw, salt), await sha(rec), u.id);
+    this.setKeys(u.id, keys);
     this.drop(u.id);
-    return { token: await this.session(u.id), name: u.name, code: next };
+    return { token: await this.session(u.id), name: u.name, uid: u.id };
   }
   async auth(token) {
     if (!/^[A-Za-z0-9_-]{43}$/.test(token || '')) return null;
@@ -151,7 +182,7 @@ export class Hub extends DurableObject {
     const by = (a, b) => a.name.localeCompare(b.name);
     this.rows('DELETE FROM invites WHERE at < ?', Date.now() - DAY);
     return {
-      me: { uid, name: me.name }, vapid: this.vapid.pub,
+      me: { uid, name: me.name, pub: this.pub(uid) }, vapid: this.vapid.pub,
       online: [...on].filter(([id]) => id !== uid).map(([id, play]) => ({ uid: id, name: nm(id), play })).sort(by),
       unread: Object.fromEntries(this.rows('SELECT a, COUNT(*) n FROM msgs WHERE b=? AND seen=0 GROUP BY a', uid).map(r => [r.a, r.n])),
       met: this.rows('SELECT id uid, name FROM users WHERE id IN (SELECT b FROM met WHERE a=?1 UNION SELECT a FROM msgs WHERE b=?1 UNION SELECT b FROM msgs WHERE a=?1) LIMIT 100', uid).filter(x => !on.has(x.uid)).sort(by),
@@ -252,7 +283,7 @@ export class Hub extends DurableObject {
       this.rows('UPDATE games SET del=1 WHERE id=?', String(m.id));
       return this.pushGames(g.a, g.b);
     }
-    if (['thread', 'say', 'read', 'unsay'].includes(m.a)) return this.chat(uid, m, ws);
+    if (['thread', 'say', 'read', 'unsay', 'reseal'].includes(m.a)) return this.chat(uid, m, ws);
     if (m.a === 'invite') return this.invite(uid, m);
     if (m.a === 'cancel') { this.rows('DELETE FROM invites WHERE id=? AND a=?', String(m.id), uid); return this.all(); }
     if (m.a === 'answer') return this.answer(uid, m);
@@ -268,7 +299,7 @@ export class Hub extends DurableObject {
       return (await this.push(uid, { title: 'Kasína', body: 'Tilkynningar virka!', url: '/', tag: 'test' })) ? undefined : 'push';
     }
     if (m.a === 'erase') {
-      for (const [q, n] of [['DELETE FROM groups WHERE uid=?', 1], ['DELETE FROM met WHERE a=? OR b=?', 2], ['DELETE FROM invites WHERE a=? OR b=?', 2], ['DELETE FROM seen WHERE uid=?', 1], ['DELETE FROM msgs WHERE a=? OR b=?', 2], ['DELETE FROM users WHERE id=?', 1]]) this.rows(q, ...Array(n).fill(uid));
+      for (const [q, n] of [['DELETE FROM groups WHERE uid=?', 1], ['DELETE FROM met WHERE a=? OR b=?', 2], ['DELETE FROM invites WHERE a=? OR b=?', 2], ['DELETE FROM seen WHERE uid=?', 1], ['DELETE FROM ekeys WHERE uid=?', 1], ['DELETE FROM msgs WHERE a=? OR b=?', 2], ['DELETE FROM users WHERE id=?', 1]]) this.rows(q, ...Array(n).fill(uid));
       this.rows("UPDATE games SET a='' WHERE a=?", uid); this.rows("UPDATE games SET b='' WHERE b=?", uid); this.rows("DELETE FROM games WHERE a='' AND b=''");
       this.drop(uid);
       return this.all();
@@ -286,6 +317,13 @@ export class Hub extends DurableObject {
   /* Spjall milli tveggja */
   knows(a, b) { return !!this.one('SELECT 1 FROM met WHERE a=?1 AND b=?2 UNION ALL SELECT 1 FROM msgs WHERE a=?2 AND b=?1 LIMIT 1', a, b); }
   chat(uid, m, ws) {
+    // Eldri skilaboð voru ólæst. Sá sem sendi þau læsir þeim eftir á.
+    if (m.a === 'reseal') {
+      const x = this.one("SELECT b FROM msgs WHERE id=? AND a=? AND text NOT LIKE 'e1.%'", Number(m.id) || 0, uid);
+      if (!x || typeof m.text !== 'string' || !SEALED.test(m.text)) return 'bad';
+      this.rows('UPDATE msgs SET text=? WHERE id=?', m.text, Number(m.id));
+      return;
+    }
     if (m.a === 'unsay') {
       const x = this.one('SELECT a, b FROM msgs WHERE id=? AND a=?', Number(m.id) || 0, uid);
       if (!x) return 'bad';
@@ -297,8 +335,9 @@ export class Hub extends DurableObject {
     if (!to || to.id === uid) return 'bad';
     const k = [uid, to.id].sort().join('.'), out = (x, me) => ({ id: x.id, me: x.a === me, text: x.text, at: x.at });
     if (m.a === 'say') {
-      const text = String(m.text ?? '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1000);
-      if (!text) return 'bad';
+      // Aðeins læstur texti er geymdur
+      const text = m.text, mine = this.pub(uid);
+      if (typeof text !== 'string' || !SEALED.test(text) || !mine || !this.pub(to.id)) return 'bad';
       if (!this.here(to.id) && !this.knows(uid, to.id)) return 'away';
       if (this.over('say:' + uid, 40, 6e4)) return 'slow';
       const at = Date.now();
@@ -306,15 +345,15 @@ export class Hub extends DurableObject {
       // Geymir síðustu 500 skilaboðin í hverjum þræði
       this.rows('DELETE FROM msgs WHERE k=? AND id <= COALESCE((SELECT id FROM msgs WHERE k=? ORDER BY id DESC LIMIT 1 OFFSET 500), 0)', k, k);
       const name = this.one('SELECT name FROM users WHERE id=?', uid).name, x = { id, a: uid, text, at };
-      this.to(uid, { msg: { uid: to.id, name: to.name, ...out(x, uid) } });
-      this.to(to.id, { msg: { uid, name, ...out(x, to.id) } });
+      this.to(uid, { msg: { uid: to.id, name: to.name, pub: this.pub(to.id), ...out(x, uid) } });
+      this.to(to.id, { msg: { uid, name, pub: mine, ...out(x, to.id) } });
       this.fresh(to.id);
-      if (!this.here(to.id)) this.ctx.waitUntil(this.push(to.id, { title: name, body: text.length > 160 ? text.slice(0, 157) + '…' : text, url: '/#s.' + uid, tag: 's' + uid }));
+      if (!this.here(to.id)) this.ctx.waitUntil(this.push(to.id, { title: name, body: 'Ný skilaboð', url: '/#s.' + uid, tag: 's' + uid, ...(text.length < 2400 && { e: { c: text, f: uid, t: to.id, p: mine } }) }));
       return;
     }
     if (m.a === 'thread') {
       const before = Number(m.before) || Number.MAX_SAFE_INTEGER, l = this.rows('SELECT * FROM msgs WHERE k=? AND id<? ORDER BY id DESC LIMIT 51', k, before);
-      this.send(ws, { thread: { uid: to.id, name: to.name, old: !!m.before, more: l.length > 50, list: l.slice(0, 50).reverse().map(x => out(x, uid)) } });
+      this.send(ws, { thread: { uid: to.id, name: to.name, pub: this.pub(to.id), old: !!m.before, more: l.length > 50, list: l.slice(0, 50).reverse().map(x => out(x, uid)) } });
     }
     this.rows('UPDATE msgs SET seen=1 WHERE k=? AND b=? AND seen=0', k, uid);
     this.fresh(uid);

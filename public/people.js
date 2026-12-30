@@ -1,7 +1,9 @@
+import './e2e.js';
+const X=self.E2E;
 // Aðgangar, hverjir eru á síðunni, boð í leik og tilkynningar
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const FAIL='Náði ekki sambandi. Athugaðu nettenginguna og reyndu aftur.';
-const ERR={name:'Nafnið þarf að vera 2 til 16 stafir.',taken:'Þetta nafn er frátekið. Prófaðu annað.',login:'Nafnið eða lykilorðið er ekki rétt.',code:'Nafnið eða kóðinn er ekki réttur.',
+const ERR={name:'Nafnið þarf að vera 2 til 16 stafir.',taken:'Þetta nafn er frátekið. Prófaðu annað.',pw:'Lykilorðið er ekki rétt.',login:'Nafnið eða lykilorðið er ekki rétt.',code:'Nafnið eða kóðinn er ekki réttur.',
   away:'Hann er ekki á síðunni og þið hafið ekki spilað saman.',slow:'Of margar tilraunir. Bíddu í nokkrar mínútur.',gone:'Boðið er ekki lengur í gildi.',busy:'Aðrir eru í miðjum leik við þetta borð. Reyndu aftur þegar þeir eru búnir.',push:'Tilkynningin komst ekki til skila. Slökktu og kveiktu aftur á tilkynningum.'};
 const say=e=>e?ERR[e]||'Þetta var ekki hægt. Reyndu aftur.':'';
 export let user=null,games=null;
@@ -10,17 +12,66 @@ const wait=new Map();
 let first=/^#s\.([0-9a-v]{20})$/.exec(location.hash)?.[1]||'';
 
 /* Aðgangur */
-async function stretch(name,pw){
-  const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode(pw.normalize('NFC')),'PBKDF2',false,['deriveBits']);
-  const lname=name.normalize('NFC').replace(/\s+/g,' ').trim().toLowerCase();
-  const b=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:e.encode('kasina:'+lname),iterations:600000},k,256);
-  return btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-}
 async function api(path,body){
   try{
     const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
     return await r.json();
   }catch{return {err:'net'}}
+}
+const codeDlg=c=>dialog(`<h2>Geymdu þennan kóða</h2><p>Hann er eina leiðin inn ef þú gleymir lykilorðinu, og án hans tapast líka spjallið. Taktu skjáskot eða skrifaðu hann niður. Enginn annar getur fundið hann fyrir þig.</p><p class="code">${esc(c.replace(/(.{4})(?=.)/g,'$1-'))}</p><button data-p="close">Ég er búin(n) að geyma hann</button>`);
+let K=null;
+// Læsir einkalyklinum með lykilorðinu og með nýjum endurheimtarkóða
+async function lockUp(name,pw,p){
+  const code=X.newCode(),[a,b,rec]=await Promise.all([X.pwKey(name,pw),X.codeKey(name,code),X.codeAuth(name,code)]);
+  return {code,rec,keys:{pub:p.pub,wrap:await X.lock(a,p.raw),rwrap:await X.lock(b,p.raw)}};
+}
+async function signup(name,pw){
+  const p=await X.pair(),[auth,l]=await Promise.all([X.pwAuth(name,pw),lockUp(name,pw,p)]);
+  const r=await api('signup',{name,pw:auth,rec:l.rec,keys:l.keys});if(r.err)return r;
+  K=await X.save(r.uid,p.raw,p.pub);return {...r,code:l.code};
+}
+async function login(name,pw){
+  const r=await api('login',{name,pw:await X.pwAuth(name,pw)});if(r.err)return r;
+  try{const c=await openKeys(r.name,pw,r);if(c)r.code=c}catch(e){console.error(e)}
+  return r;
+}
+// Opnar lyklana í þessu tæki, eða býr þá til ef þeir eru ekki til. Skilar nýjum kóða ef hann varð til.
+async function openKeys(name,pw,r){
+  if(r.keys){K=await X.save(r.uid,await X.open(await X.pwKey(name,pw),r.keys.wrap),r.keys.pub);return ''}
+  const p=await X.pair(),l=await lockUp(name,pw,p),m=await api('unlock',{pw:await X.pwAuth(name,pw),rec:l.rec,keys:l.keys});
+  if(m.err)throw Error(m.err);
+  if(m.keys)return openKeys(name,pw,m);
+  K=await X.save(m.uid,p.raw,p.pub);return l.code;
+}
+async function recover(name,pw){
+  const c=$('acode').value.toLowerCase().replace(/[^0-9a-v]/g,''),old=c.length!==16,auth=old?c:await X.codeAuth(name,c);
+  const s=await api('recstart',{name,code:auth});if(s.err)return s;
+  // Eldri kóðar geta ekki opnað spjallið, þá verða til nýir lyklar
+  const p=s.keys&&!old?{pub:s.keys.pub,raw:await X.open(await X.codeKey(name,c),s.keys.rwrap)}:await X.pair();
+  const l=await lockUp(name,pw,p),r=await api('recover',{name,code:auth,pw:await X.pwAuth(name,pw),rec:l.rec,keys:l.keys});if(r.err)return r;
+  K=await X.save(r.uid,p.raw,p.pub);return {...r,code:l.code};
+}
+// Innskráð tæki án lykils: biður einu sinni um lykilorðið
+let then_='';
+function unlockDlg(next=''){
+  then_=next;
+  dialog(`<h2>${user.pub?'Opna spjallið':'Kveikja á spjallinu'}</h2><p>Spjallið er dulkóðað svo enginn nema þið tvö getið lesið það. Skrifaðu lykilorðið þitt einu sinni til að ${user.pub?'opna það í þessu tæki':'búa til lykilinn þinn'}.</p><form id="uf"><input type="text" autocomplete="username" value="${esc(user.name)}" hidden><label for="upw">Lykilorð<input id="upw" type="password" maxlength="100" autocomplete="current-password" required></label><p id="umsg" role="status"></p><button id="ugo">Halda áfram</button></form><button class="soft" data-p="close">Seinna</button>`,'lock');
+  $('upw').focus();
+  $('uf').onsubmit=async e=>{
+    e.preventDefault();const pw=$('upw').value;if(!pw)return;
+    $('ugo').disabled=true;$('umsg').textContent='Augnablik…';let er='',c='';
+    try{
+      const r=await api('unlock',{pw:await X.pwAuth(user.name,pw)});
+      if(r.err)er=r.err==='net'?FAIL:say(r.err);else c=await openKeys(user.name,pw,r);
+    }catch(x){console.error(x);er='Ekki tókst að opna spjallið. Reyndu aftur.'}
+    if(er){if($('ugo')){$('ugo').disabled=false;$('umsg').textContent=er}return}
+    closeDlg();paint();const u=then_;then_='';if(c)codeDlg(c);else if(u)openChat(u);
+  };
+}
+async function loadKey(){
+  if(!user?.uid)return;
+  if(!K||K.pub!==user.pub){const k=user.pub?await X.load(user.uid):null;K=k&&user&&k.pub===user.pub?k:null;paint()}
+  if(first&&user){const u=first;first='';openChat(u)}
 }
 function setKind(k){
   kind=k;amsg='';
@@ -41,12 +92,12 @@ async function submit(e){
   else if(!pw)amsg='Skrifaðu lykilorðið.';
   else{
     $('ago').disabled=true;amsg='Augnablik…';paint();
-    const r=await api({in:'login',up:'signup',rec:'recover'}[kind],{name,pw:await stretch(name,pw),code:$('acode').value});
+    let r;try{r=await({in:login,up:signup,rec:recover}[kind])(name,pw)}catch(e){console.error(e);r={err:'net'}}
     $('ago').disabled=false;
     if(r.err)amsg=r.err==='net'?FAIL:say(r.err);
     else{
       amsg='';$('apw').value='';$('acode').value='';setKind('in');signedIn(r.name,true);
-      if(r.code)dialog(`<h2>Geymdu þennan kóða</h2><p>Hann er eina leiðin inn ef þú gleymir lykilorðinu. Taktu skjáskot eða skrifaðu hann niður.</p><p class="code">${esc(r.code.replace(/(.{4})(?=.)/g,'$1-'))}</p><button data-p="close">Ég er búin(n) að geyma hann</button>`);
+      if(r.code)codeDlg(r.code);
     }
   }
   paint();
@@ -56,7 +107,7 @@ async function logout(){
   await dropPush();await api('logout');gone();
 }
 function gone(){
-  user=null;hub=null;games=null;closeChat();clearTimeout(retry);if(ws){ws.onclose=null;ws.close();ws=null}
+  user=null;hub=null;games=null;K=null;X.clear();closeChat();closeDlg();clearTimeout(retry);if(ws){ws.onclose=null;ws.close();ws=null}
   app.onLogout();paint();
 }
 
@@ -69,9 +120,8 @@ function connect(){
   s.onmessage=e=>{
     if(e.data==='pong'){clearTimeout(pong);pong=0;return}
     const m=JSON.parse(e.data);
-    if(m.hub){hub=m.hub;user=hub.me;paint();app.redraw()}
+    if(m.hub){hub=m.hub;user=hub.me;paint();app.redraw();loadKey()}
     if(m.games){games=m.games;app.onGames();paint()}
-    if(m.hub&&first){const u=first;first='';openChat(u)}
     if(m.thread)gotThread(m.thread);
     if(m.msg)gotMsg(m.msg);
     if(m.unmsg&&th){th.list=th.list.filter(x=>x.id!==m.unmsg);lines()}
@@ -113,7 +163,7 @@ function check(){
 const TURN={me:'Þú átt leik',them:'Mótspilarinn á leik',sum:'Gjöf lokið'};
 const optText=o=>'upp í '+(+o.target)+(o.build?'':', ekki byggt');
 function paint(){
-  $('out').hidden=!!user;$('people').hidden=!user;$('set').hidden=!user;
+  $('out').hidden=!!user;$('people').hidden=!user;if(!user)$('lockp').hidden=true;$('set').hidden=!user;
   $('home').classList.toggle('linked',!user&&app.linked());
   $('amsg').textContent=amsg;
   if(!user)return $('toast').hidden=true;
@@ -123,7 +173,7 @@ function paint(){
   $('runs').hidden=!run.length;if($('rlist').dataset.h!==rh){$('rlist').innerHTML=rh;$('rlist').dataset.h=rh}
   const h=!hub?'<p>Augnablik…</p>':(hub.online.map(x=>per(x,1)).join('')||'<p>Enginn annar er á síðunni núna.</p>')+(hub.met.length?'<h3>Hafa spilað við þig</h3>'+hub.met.map(x=>per(x,0)).join(''):'');
   if($('plist').dataset.h!==h){$('plist').innerHTML=h;$('plist').dataset.h=h}
-  $('me').textContent=user.name;
+  $('me').textContent=user.name;$('lockp').hidden=!hub||!!K;$('lockt').textContent=user.pub?'Spjallið er læst í þessu tæki.':'Spjallið er nú dulkóðað. Kveiktu á því svo aðrir geti skrifað þér.';
   // Tilkynningar
   const can='serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window,ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   const inApp=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
@@ -164,21 +214,38 @@ const hm=t=>{const d=new Date(t);return d.getHours()+':'+String(d.getMinutes()).
 export const unread=uid=>hub?.unread[uid]||0;
 export function openChat(uid){
   if(!hub||!uid)return;
+  if(!K)return unlockDlg(uid);
   closeDlg();if($('toast').dataset.k==='note'){$('toast').dataset.k='';$('toast').hidden=true}
   const x=[...hub.online,...hub.met].find(y=>y.uid===uid);
-  th={uid,name:x?.name||'',list:null,more:false,pick:0};
+  th={uid,name:x?.name||'',list:null,more:false,pick:0,pub:'',warn:false};
   $('ctext').value=drafts[uid]||'';$('cerr').textContent='';$('chat').hidden=false;fit();lines();
   ask({a:'thread',uid}).then(e=>{if(e&&th?.uid===uid)$('cerr').textContent=e});
 }
 const drafts={};
 function closeChat(){if(th)drafts[th.uid]=$('ctext').value;th=null;$('chat').hidden=true;$('ctext').blur()}
-function gotThread(t){
+// Opnar skilaboð. Eldri ólæst skilaboð frá mér eru læst í leiðinni.
+async function clear_(x,uid,pub){
+  const me=user.uid,[f,t]=x.me?[me,uid]:[uid,me];
+  if(!x.text.startsWith('e1.')){if(x.me&&pub)X.seal(K,pub,f,t,x.text).then(c=>send({a:'reseal',id:x.id,text:c}));return x}
+  try{return {...x,text:await X.read(K,pub,f,t,x.text)}}catch{return {...x,text:'Ekki hægt að opna þessi skilaboð í þessu tæki.',bad:true}}
+}
+// Man lykil hvers og eins og lætur vita ef hann breytist
+function trust(uid,pub){
+  if(!pub)return false;
+  try{const k='kasina-pub-'+user.uid+'-'+uid,o=localStorage.getItem(k);localStorage.setItem(k,pub);return !!o&&o!==pub}catch{return false}
+}
+async function gotThread(t){
+  if(th?.uid!==t.uid||!K)return;
+  if(trust(t.uid,t.pub))th.warn=true;
+  t.list=await Promise.all(t.list.map(x=>clear_(x,t.uid,t.pub)));
   if(th?.uid!==t.uid)return;
+  th.pub=t.pub;$('cerr').textContent=t.pub?'':t.name+' þarf að opna Kasínu og kveikja á spjallinu áður en þú getur skrifað.';
   const box=$('clist'),h=box.scrollHeight-box.scrollTop;
   th.name=t.name;th.more=t.more;th.list=t.old?[...t.list,...(th.list||[])]:t.list;lines();
   box.scrollTop=t.old?box.scrollHeight-h:box.scrollHeight;
 }
-function gotMsg(m){
+async function gotMsg(m){
+  if(K)m=await clear_(m,m.uid,m.pub);else m.text='Ný skilaboð';
   if(th?.uid===m.uid&&th.list){
     const box=$('clist'),low=box.scrollHeight-box.scrollTop-box.clientHeight<120;
     if(!th.list.some(x=>x.id===m.id))th.list.push(m);lines();if(low||m.me)box.scrollTop=box.scrollHeight;
@@ -187,16 +254,17 @@ function gotMsg(m){
 }
 function lines(){
   $('cname').textContent=th.name;let d='';
-  $('clist').innerHTML=!th.list?'<p class="cday">Sæki spjallið…</p>':(th.more?'<button class="soft" data-p="older">Sýna eldri</button>':'')+(th.list.map(x=>{
+  $('clist').innerHTML=!th.list?'<p class="cday">Sæki spjallið…</p>':'<p class="cday">Dulkóðað. Enginn nema þið tvö getið lesið þetta.</p>'+(th.more?'<button class="soft" data-p="older">Sýna eldri</button>':'')+(th.list.map(x=>{
     const n=day(x.at)===d?'':`<p class="cday">${dayName(x.at)}</p>`;d=day(x.at);
     const big=/^(\p{Extended_Pictographic}|\uFE0F|\u200D|\s){1,12}$/u.test(x.text);
-    return n+`<div class="cm${x.me?' me':''}${big?' big':''}"${x.me?` data-p="cpick" data-i="${+x.id}" tabindex="0"`:''}><span>${esc(x.text)}</span><small>${hm(x.at)}</small></div>`+(th.pick===x.id?`<button class="link cdel" data-p="unsay" data-i="${+x.id}">Eyða skilaboðum</button>`:'');
-  }).join('')||'<p class="cday">Engin skilaboð enn. Segðu eitthvað!</p>');
+    return n+`<div class="cm${x.me?' me':''}${big?' big':''}${x.bad?' bad':''}"${x.me?` data-p="cpick" data-i="${+x.id}" tabindex="0"`:''}><span>${esc(x.text)}</span><small>${hm(x.at)}</small></div>`+(th.pick===x.id?`<button class="link cdel" data-p="unsay" data-i="${+x.id}">Eyða skilaboðum</button>`:'');
+  }).join('')||'<p class="cday">Engin skilaboð enn. Segðu eitthvað!</p>')+(th.warn?`<p class="cday">Öryggislykill breyttist: ${esc(th.name)} hefur fengið nýtt lykilorð með gömlum kóða eða nýjan aðgang.</p>`:'');
 }
 async function say_(e){
   e?.preventDefault();const text=$('ctext').value.trim();if(!text||!th)return;
-  const u=th.uid;$('csend').disabled=true;$('cerr').textContent='';
-  const er=await ask({a:'say',uid:u,text});$('csend').disabled=false;
+  const u=th.uid,pub=th.pub;if(!pub||!K)return;
+  $('csend').disabled=true;$('cerr').textContent='';
+  const er=await ask({a:'say',uid:u,text:await X.seal(K,pub,user.uid,u,text)});$('csend').disabled=false;
   if(er){$('cerr').textContent=er;return}
   drafts[u]='';if(th?.uid===u&&$('ctext').value.trim()===text)$('ctext').value='';grow();$('ctext').focus();
 }
@@ -237,6 +305,7 @@ async function dropPush(){
 const act={
   chat:b=>openChat(b.dataset.u),cclose:()=>{closeChat();app.redraw()},older:()=>ask({a:'thread',uid:th.uid,before:th.list[0]?.id}),
   cpick:b=>{const i=+b.dataset.i;th.pick=th.pick===i?0:i;lines()},async unsay(b){const e=await ask({a:'unsay',id:+b.dataset.i});if(e)$('cerr').textContent=e},
+  unlock:()=>unlockDlg(),
   close:closeDlg,user:b=>userDlg(b.dataset.u),
   open:b=>{closeDlg();$('toast').dataset.k='';$('toast').hidden=true;app.open(b.dataset.x)},
   async invite(b){

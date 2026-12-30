@@ -21,6 +21,7 @@ Kasína fyrir tvo, hvor í sínum síma. Enginn þarf aðgang, bara hlekk á bor
 - `public/bot.js`: tölvuspilarinn, keyrir í símanum
 - `public/people.js`: aðgangar, hverjir eru á síðunni, boð, spjall og tilkynningar
 - `public/sw.js`: tekur við tilkynningum
+- `public/e2e.js`: dulkóðun spjallsins
 - `src/index.js`: tekur við beiðnum og athugar innskráningu
 - `src/table.js`: eitt borð með tveimur sætum og leiknum sem er í gangi
 - `src/hub.js`: notendur, hverjir eru tengdir, boð, leikir í gangi og úrslit milli spilara
@@ -32,5 +33,7 @@ Kasína fyrir tvo, hvor í sínum síma. Enginn þarf aðgang, bara hlekk á bor
 Lykilorð eru teygð í vafranum og söltuð á þjóninum, og fara aldrei þangað ódulin.
 Lyklar fyrir tilkynningar verða til á þjóninum við fyrstu notkun og eru ekki í þessu repo.
 Hver sem er með hlekkinn á borð getur sest þar, losað það og eytt leikjum af stigatöflunni.
-Spjall er geymt ódulkóðað í gagnagrunninum, síðustu 500 skilaboð í hverjum þræði.
+Spjallið er dulkóðað enda á milli (`public/e2e.js`): ECDH P-256, HKDF og AES-256-GCM. Einkalykillinn er læstur með lykilorðinu
+og endurheimtarkóðanum í vafranum, svo þjónninn sér aldrei annað en læstan texta. Hann sér hins vegar hverjir tala saman og hvenær.
+Eins og í öllum vefforritum þarf að treysta þeim sem setur kóðann í loftið, því hann gæti breytt honum.
 Allir sem finna síðuna geta búið til aðgang og séð nöfn þeirra sem eru innskráðir.
