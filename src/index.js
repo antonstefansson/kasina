@@ -13,13 +13,16 @@ export default {
   },
 };
 
-// Eitt borð: tvö sæti, einn leikur í gangi og stigatafla.
+// Einn hópur: nafn, tvö sæti, einn leikur í gangi og stigatafla.
 export class Table extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(async () => {
       this.s = (await ctx.storage.get('state')) || { seats: [null, null], opts: null, g: null };
+      this.name = (await ctx.storage.get('name')) || '';
+      // Eldri leikir: ásabunki var skráður sem 1 en er nú 14
+      for (const t of this.s.g?.table || []) if (t.v === 1) t.v = 14;
       this.res = Object.fromEntries([...(await ctx.storage.list({ prefix: 'r:' }))].map(([k, v]) => [k.slice(2), v]));
     });
   }
@@ -37,7 +40,7 @@ export class Table extends DurableObject {
   view(key) {
     const me = this.seat(key), g = this.s.g, hide = a => a.map(() => 0);
     return {
-      me, seats: this.s.seats.map(x => x && { name: x.name }),
+      me, name: this.name, seats: this.s.seats.map(x => x && { name: x.name }),
       g: g && { ...g, deck: hide(g.deck), taken: g.taken.map(hide), hands: g.hands.map((h, i) => (i === me ? h : hide(h))) },
     };
   }
@@ -77,6 +80,12 @@ export class Table extends DurableObject {
       const opts = s.seats[1 - i] && s.opts ? s.opts
         : { target: [21, 31, 51].includes(m.opts?.target) ? m.opts.target : 21, build: m.opts?.build !== false };
       return this.put({ seats, opts, g: both ? newGame(seats.map(x => x.name), opts) : null });
+    }
+    if (m.a === 'name') {
+      const n = String(m.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 24);
+      if (!n) return 'bad';
+      await this.ctx.storage.put('name', n); this.name = n;
+      return this.all();
     }
     if (m.a === 'free') return this.put({ seats: [null, null], opts: null, g: null });
     if (m.a === 'record') {

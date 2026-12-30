@@ -65,7 +65,6 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
       <p id="onmsg">Augnablik…</p>
       <label for="myname" id="mynamel">Nafnið þitt<input id="myname" maxlength="16" autocomplete="off"></label>
       <button id="sit" disabled>Setjast við borðið</button>
-      <button id="invite" class="soft" hidden>Senda mótspilara hlekk</button>
       <button id="free" class="soft" hidden>Losa borðið</button>
     </section>
     <section class="pane">
@@ -77,7 +76,25 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
     </section>
   </div>
   <style>
+  #grp{margin-top:16px}
+  .pane .soft{box-shadow:inset 0 0 0 2px var(--wool)}
+  #groups{display:flex;flex-wrap:wrap;gap:8px}#groups:empty{display:none}
+  .chip{background:var(--red);color:var(--wool);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chip[aria-pressed=true]{background:var(--sky);color:var(--ink)}
+  .chip.add{background:none;box-shadow:inset 0 0 0 2px var(--wool)}
+  </style>
+  <section class="pane" id="grp">
+    <h2>Hópurinn</h2>
+    <div id="groups"></div>
+    <label for="gname">Nafn á hópnum<input id="gname" maxlength="24" autocomplete="off" enterkeyhint="done"></label>
+    <button id="invite" class="soft" hidden>Bjóða í hópinn</button>
+    <p class="note">Hver hópur á sitt borð og sína stigatöflu.</p>
+  </section>
+  <style>
   #board{margin-top:32px;display:grid;gap:16px}
+  #duels{display:grid;gap:16px}
+  .rank{background:var(--wool);color:var(--ink);border-radius:16px;border-spacing:0;overflow:hidden}
+  .rank td,.rank th{padding:10px 12px;border-color:#2314182e}.rank tr:last-child td{border:0}.rank td:nth-child(2){font:700 24px/1 "Zilla Slab",Georgia,serif;color:var(--suit)}
   #board h2{font-size:32px}
   .duel{background:var(--wool);color:var(--ink);border-radius:16px;padding:18px 16px 8px}
   .tally{display:grid;grid-template-columns:1fr 1fr;text-align:center;gap:8px}
@@ -91,7 +108,7 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
   .duel li button{background:none;color:var(--ink);padding:8px;font-size:14px;font-weight:700;text-decoration:underline}
   </style>
   <section id="board">
-    <h2>Stigataflan</h2>
+    <h2 id="btitle">Stigatafla hópsins</h2>
     <div id="duels"></div>
   </section>
 </main>
@@ -110,6 +127,9 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
 .opp p{font-size:15px;line-height:1.3}
 #cloth{background:var(--deep);border-radius:16px;display:flex;flex-direction:column;overflow:hidden}
 #cloth .knit{flex:none;height:21px;background-size:24px 21px;opacity:.9}
+#last{flex:none;background:var(--sky);color:var(--ink);text-align:center;font:700 24px/1 "Zilla Slab",Georgia,serif;padding:10px;animation:last .5s ease-out 3}
+@keyframes last{50%{background:#fff}}
+#cloth.end{box-shadow:0 0 0 4px var(--sky)}#cloth.end .knit{display:none}
 #items{flex:1;overflow-y:auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-content:center;align-content:safe center;padding:16px 10px}
 .it{background:none;padding:0;min-height:0;border-radius:9px;display:flex;position:relative;color:inherit}
 .it .c+.c{margin-left:calc(var(--w)*-.6)}
@@ -132,7 +152,7 @@ tr.sum td{font:700 26px/1.1 "Zilla Slab",serif;border:0}
 <main id="game" hidden>
   <div class="bar" id="bar"></div>
   <div class="opp" id="opp"></div>
-  <section id="cloth" aria-label="Borðið"><div class="knit" aria-hidden="true"></div><div id="items"></div></section>
+  <section id="cloth" aria-label="Borðið"><div class="knit" aria-hidden="true"></div><p id="last" hidden>Síðasta gjöfin</p><div id="items"></div></section>
   <div id="acts" aria-live="polite"></div>
   <div id="hand" aria-label="Höndin þín"></div>
 </main>

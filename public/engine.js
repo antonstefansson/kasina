@@ -24,16 +24,30 @@ export function deal(g){
 }
 export const newGame=(names,o)=>deal({id:Math.random().toString(36).slice(2),names,target:o.target,build:o.build,scores:[0,0],dealer:Math.random()<.5?0:1,rev:0});
 export const nextDeal=g=>deal({...g,dealer:1-g.dealer});
+// Ás á hendi tekur 14. Ás í borði telur 1 í summu, eða 14 einn og sér.
+export const tgt=c=>val(c)===1?14:val(c);
+// Fjöldi hópa þegar tölurnar skiptast í hópa upp á v, annars 0
+export function groups(a,v){
+  const ones=v===14?a.filter(x=>x===1).length:0;
+  for(let k=0;k<=ones;k++){
+    let left=k;const rest=a.filter(x=>!(x===1&&left>0&&left--));
+    if(part(rest,v))return k+rest.reduce((s,x)=>s+x,0)/v;
+  }
+  return 0;
+}
 export function canTake(g,card,idx){
-  const v=val(card),its=idx.map(i=>g.table[i]);
-  return its.length>0&&its.every(t=>!t.v||t.v===v)&&part(its.map(itemVal),v);
+  const v=tgt(card),its=idx.map(i=>g.table[i]);
+  return its.length>0&&its.every(t=>!t.v||t.v===v)&&groups(its.map(itemVal),v)>0;
 }
+// Á spilarinn enn spil fyrir alla bunkana sína ef hann notar þetta spil?
+export const keeps=(g,p,card,idx)=>g.table.every((t,i)=>!t.v||t.o!==p||idx.includes(i)||g.hands[p].some(c=>c!==card&&tgt(c)===t.v));
 export function buildVals(g,p,card,idx){
-  if(!g.build||!idx.length)return [];
-  const its=idx.map(i=>g.table[i]),vs=[...new Set(g.hands[p].filter(c=>c!==card).map(val))];
-  return vs.filter(v=>its.every(t=>!t.v||t.v===v||!t.m)&&part([val(card),...its.map(itemVal)],v)).sort((a,b)=>a-b);
+  if(!g.build||!idx.length||!keeps(g,p,card,idx))return [];
+  const its=idx.map(i=>g.table[i]),vs=[...new Set(g.hands[p].filter(c=>c!==card).map(tgt))];
+  // Stakan bunka má hækka, en ekki bunka með tvennu eða fleiru (m)
+  return vs.filter(v=>its.every(t=>!t.v||t.v===v||!t.m)&&groups([val(card),...its.map(itemVal)],v)).sort((a,b)=>a-b);
 }
-export const mustTake=(g,p)=>g.table.some(t=>t.v&&t.o===p&&g.hands[p].some(c=>val(c)===t.v));
+export const mustTake=(g,p)=>g.table.some(t=>t.v&&t.o===p&&g.hands[p].some(c=>tgt(c)===t.v));
 export function score(taken,sweeps,last){
   const n=f=>taken.map(t=>t.filter(f).length),win=([a,b])=>[a>b?1:0,b>a?1:0];
   const cards=n(()=>true),sp=n(c=>c[0]==='S');
@@ -58,7 +72,7 @@ export function play(g0,p,card,act,idx=[],v){
     if(!rest.length){sweep=true;g.sweeps[p]++}
   }else if(act==='build'){
     if(!buildVals(g,p,card,idx).includes(v))return null;
-    const m=its.some(t=>t.m)||(val(card)+its.reduce((s,t)=>s+itemVal(t),0))>v;
+    const m=its.some(t=>t.m)||groups([val(card),...its.map(itemVal)],v)>1;
     g.table=[...rest,{cards:[...cs,card],v,m,o:p}];
   }else{
     if(mustTake(g,p))return null;
