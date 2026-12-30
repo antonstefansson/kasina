@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { play, canTake, buildVals, newGame, nextDeal, mustTake, itemVal, tgt } from '../public/engine.js';
+import { play, canTake, buildVals, newGame, nextDeal, mustTake, split } from '../public/engine.js';
 
 const L = (...c) => c.map(x => ({ cards: [x] }));
 const G = (h0, h1, table, turn = 0) => ({ phase: 'play', turn, build: true, hands: [h0, h1], table, taken: [[], []], sweeps: [0, 0], last: null, deck: [], scores: [0, 0], target: 21, rev: 0 });
@@ -30,6 +30,12 @@ test('hækka stakan bunka mótspilara, ekki tvennu', () => {
   assert.deepEqual(buildVals(G(['S2', 'S10'], [], [b]), 0, 'S2', [0]), [10]);
   assert.deepEqual(buildVals(G(['S2', 'S10'], [], [{ ...b, m: true }]), 0, 'S2', [0]), []);
 });
+test('bunki raðast í hópa', () => {
+  assert.deepEqual(split(['S7', 'H5', 'L9', 'T7'], 14), [['S7', 'T7'], ['L9', 'H5']]);
+  assert.deepEqual(split(['S1', 'H7', 'L7'], 14), [['S1'], ['H7', 'L7']]);
+  assert.deepEqual(split(['S1', 'H13'], 14), [['H13', 'S1']]);
+  assert.deepEqual(split(['S8', 'H5', 'T3'], 8), [['S8'], ['H5', 'T3']]);
+});
 test('slembileikir klárast með réttum stigum', () => {
   for (let n = 0; n < 200; n++) {
     let g = newGame(['a', 'b'], { target: 21, build: true });
@@ -54,6 +60,7 @@ test('slembileikir klárast með réttum stigum', () => {
       assert(ms.length, 'spilari er fastur');
       g = play(g, p, ...ms[Math.floor(Math.random() * ms.length)]);
       assert(g);
+      for (const t of g.table) if (t.v) { const s = split(t.cards, t.v); assert.equal(s.flat().length, t.cards.length); assert.equal(s.length > 1, !!t.m); }
     }
   }
 });

@@ -35,6 +35,21 @@ export function groups(a,v){
   }
   return 0;
 }
+const pair=q=>q.every(c=>val(c)===val(q[0]));
+// Raðar spilum bunka í hópana sem hann er gerður úr, t.d. [[7,7],[9,5]] fyrir ás
+export function split(cards,v){
+  const go=a=>{
+    if(!a.length)return [];
+    const [f,...r]=a,fits=(left,i,grp,rest)=>{
+      if(!left){const t=go([...rest,...r.slice(i)]);return t&&[[f,...grp],...t]}
+      if(i>=r.length)return null;
+      return val(r[i])<=left&&fits(left-val(r[i]),i+1,[...grp,r[i]],rest)||fits(left,i+1,grp,[...rest,r[i]]);
+    };
+    return val(f)<=v&&fits(v-val(f),0,[],[])||(v===14&&val(f)===1&&(t=>t&&[[f],...t])(go(r)))||null;
+  };
+  const s=go(cards.slice().sort((a,b)=>val(b)-val(a)));
+  return s?s.sort((a,b)=>a.length-b.length||pair(b)-pair(a)):[cards];
+}
 export function canTake(g,card,idx){
   const v=tgt(card),its=idx.map(i=>g.table[i]);
   return its.length>0&&its.every(t=>!t.v||t.v===v)&&groups(its.map(itemVal),v)>0;
@@ -58,7 +73,7 @@ export function score(taken,sweeps,last){
     ['Ásar',...n(c=>val(c)===1)],
     ['Spaðatvistur',...n(c=>c==='S2').map(x=>x*2)],
     ['Tígultía',...n(c=>c==='T10').map(x=>x*5)],
-    ['Hreinsað borð',...sweeps]];
+    ['Svippir',...sweeps]];
   return {rows,tot:[1,2].map(i=>rows.reduce((s,r)=>s+r[i],0))};
 }
 export function play(g0,p,card,act,idx=[],v){
