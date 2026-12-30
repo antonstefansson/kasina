@@ -68,7 +68,7 @@ export class Table extends DurableObject {
   view(a) {
     const me = this.seat(a), g = this.s.g, hide = a => a.map(() => 0);
     return {
-      me, name: this.name, seats: this.s.seats.map(x => x && { name: x.name }),
+      me, name: this.name, seats: this.s.seats.map(x => x && { name: x.name, acct: !!x.uid }),
       g: g && { ...g, deck: hide(g.deck), taken: g.taken.map(hide), hands: g.hands.map((h, i) => (i === me ? h : hide(h))) },
     };
   }
@@ -171,18 +171,28 @@ export class Table extends DurableObject {
       if (!ng) return 'bad';
       await this.put({ ...s, g: ng });
       this.nudge(me);
-      if (ng.phase === 'done') await this.record(ng.id, { names: ng.names, scores: ng.scores, at: Date.now() });
+      if (ng.phase === 'done') await this.record(ng.id, { names: ng.names, scores: ng.scores, at: Date.now(), ...ng.tot });
       return;
     }
     return 'bad';
   }
 
-  async put(s) { await this.ctx.storage.put('state', s); this.s = s; this.all(); }
+  async put(s) { await this.ctx.storage.put('state', s); this.s = s; this.all(); this.report(); }
+
+  status() {
+    const { seats, g } = this.s;
+    return { t: this.t, uids: seats.map(x => x?.uid || ''), names: g ? g.names : seats.map(x => x?.name || ''), turn: g?.phase === 'play' ? g.turn : -1, on: !!g && g.phase !== 'done' };
+  }
+  // Lætur forsíðuna vita hvaða leikir eru í gangi og hver á leik
+  report() { if (this.t && (this.said_ || this.s.seats.some(x => x?.uid))) { this.said_ = true; this.ctx.waitUntil(this.hub().tick(this.status())); } }
+  async info(t) { await this.setT(t); return { status: this.status(), res: this.res }; }
 
   async record(id, r) {
     if (this.res[id]) return;
     if (Object.keys(this.res).length >= MAX_RESULTS) return 'bad';
     await this.ctx.storage.put('r:' + id, r); this.res[id] = r; this.all(true);
+    const uids = this.s.seats.map(x => x?.uid || '');
+    if (this.s.g?.id === id && uids.some(Boolean)) this.ctx.waitUntil(this.hub().result(id, r, uids));
   }
 
   webSocketClose(ws) { try { ws.close(); } catch {} }

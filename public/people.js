@@ -4,7 +4,7 @@ const FAIL='Náði ekki sambandi. Athugaðu nettenginguna og reyndu aftur.';
 const ERR={name:'Nafnið þarf að vera 2 til 16 stafir.',taken:'Þetta nafn er frátekið. Prófaðu annað.',login:'Nafnið eða lykilorðið er ekki rétt.',code:'Nafnið eða kóðinn er ekki réttur.',
   slow:'Of margar tilraunir. Bíddu í nokkrar mínútur.',gone:'Boðið er ekki lengur í gildi.',busy:'Aðrir eru í miðjum leik við þetta borð. Reyndu aftur þegar þeir eru búnir.',push:'Tilkynningin komst ekki til skila. Slökktu og kveiktu aftur á tilkynningum.'};
 const say=e=>e?ERR[e]||'Þetta var ekki hægt. Reyndu aftur.':'';
-export let user=null;
+export let user=null,games=null;
 let app,hub=null,ws=null,tries=0,retry=0,pong=0,seq=0,kind='in',amsg='',sure=false,pushOn=false,pmsg='',prompt_=null;
 const wait=new Map();
 
@@ -55,7 +55,7 @@ async function logout(){
   await dropPush();await api('logout');gone();
 }
 function gone(){
-  user=null;hub=null;clearTimeout(retry);if(ws){ws.onclose=null;ws.close();ws=null}
+  user=null;hub=null;games=null;clearTimeout(retry);if(ws){ws.onclose=null;ws.close();ws=null}
   app.onLogout();paint();
 }
 
@@ -68,7 +68,8 @@ function connect(){
   s.onmessage=e=>{
     if(e.data==='pong'){clearTimeout(pong);pong=0;return}
     const m=JSON.parse(e.data);
-    if(m.hub){hub=m.hub;user=hub.me;app.onGroups(hub.groups);paint()}
+    if(m.hub){hub=m.hub;user=hub.me;paint();app.redraw()}
+    if(m.games){games=m.games;app.onGames();paint()}
     if(m.note)note(esc(m.note));
     if(m.go){
       if(!m.by||app.free())app.open(m.go);
@@ -93,6 +94,7 @@ const ask=m=>new Promise(ok=>{
 let told='';
 export function tell(){const s=JSON.stringify({a:'vis',v:!document.hidden,play:app.playing()});if(s!==told||ws?.readyState!==1||!hub){told=s}else return;if(ws?.readyState===1)ws.send(s)}
 export const syncGroups=()=>send({a:'groups',list:app.groups()});
+export const hubAsk=m=>ask(m);
 function check(){
   if(!user)return;
   if(!document.hidden){
@@ -102,14 +104,17 @@ function check(){
 }
 
 /* Skjárinn */
+const TURN={me:'Þú átt leik',them:'Mótspilarinn á leik',sum:'Gjöf lokið'};
 const optText=o=>'upp í '+(+o.target)+(o.build?'':', ekki byggt');
 function paint(){
   $('out').hidden=!!user;$('people').hidden=!user;$('set').hidden=!user;
   $('home').classList.toggle('linked',!user&&app.linked());
   $('amsg').textContent=amsg;
   if(!user)return $('toast').hidden=true;
-  const per=(x,on)=>{const out=hub.inv.find(i=>i.out&&i.uid===x.uid);return `<button class="per${on?' on':''}" data-p="user" data-u="${esc(x.uid)}"><span class="dot"></span><strong>${esc(x.name)}</strong><small>${out?'Boð sent':on?(x.play?'Í leik':'Laus'):'Ekki á síðunni'}</small></button>`};
+  const per=(x,on)=>{const out=hub.inv.find(i=>i.out&&i.uid===x.uid);return `<button class="per${on?' on':''}" data-p="user" data-u="${esc(x.uid)}"><span class="dot"></span><strong>${esc(x.name)}</strong><em>${app.tally(x.name)}</em><small>${out?'Boð sent':on?(x.play?'Í leik':'Laus'):'Ekki á síðunni'}</small></button>`};
   const inv=hub?.inv||[];
+  const run=hub?.open||[],rh=run.map(g=>`<button class="per${g.turn==='me'?' on':''}" data-p="open" data-x="${esc(g.t)}"><span></span><strong>${esc(g.name)}</strong><em></em><small>${TURN[g.turn]}</small></button>`).join('');
+  $('runs').hidden=!run.length;if($('rlist').dataset.h!==rh){$('rlist').innerHTML=rh;$('rlist').dataset.h=rh}
   const h=!hub?'<p>Augnablik…</p>':(hub.online.map(x=>per(x,1)).join('')||'<p>Enginn annar er á síðunni núna.</p>')+(hub.met.length?'<h3>Hafa spilað við þig</h3>'+hub.met.map(x=>per(x,0)).join(''):'');
   if($('plist').dataset.h!==h){$('plist').innerHTML=h;$('plist').dataset.h=h}
   $('me').textContent=user.name;
@@ -123,7 +128,7 @@ function paint(){
   $('erase').textContent=sure?'Ýttu aftur til að eyða aðganginum':'Eyða aðgangi';
   // Boð sem bíða eftir svari
   const i=inv.find(x=>!x.out),k=i?i.id:'';
-  if(k){if($('toast').dataset.k!==k){$('toast').dataset.k=k;$('toast').innerHTML=`<p><strong>${esc(i.name)} býður þér í leik</strong><br>${esc(i.group||'Hópurinn')}, ${optText(i.opts)}</p><div><button data-p="yes" data-i="${esc(k)}">Spila</button><button class="soft" data-p="no" data-i="${esc(k)}">Nei takk</button></div>`}$('toast').hidden=false}
+  if(k){if($('toast').dataset.k!==k){$('toast').dataset.k=k;$('toast').innerHTML=`<p><strong>${esc(i.name)} býður þér í leik</strong><br>Spilað ${optText(i.opts)}</p><div><button data-p="yes" data-i="${esc(k)}">Spila</button><button class="soft" data-p="no" data-i="${esc(k)}">Nei takk</button></div>`}$('toast').hidden=false}
   else if($('toast').dataset.k!=='note'){$('toast').hidden=true;$('toast').dataset.k=''}
 }
 let noteT=0;
@@ -137,9 +142,9 @@ function userDlg(uid){
   const x=[...hub.online,...hub.met].find(y=>y.uid===uid);if(!x)return;
   const out=hub.inv.find(i=>i.out&&i.uid===uid),on=hub.online.includes(x);
   if(out)return dialog(`<h2>${esc(x.name)}</h2><p>Boðið þitt bíður eftir svari.</p><button data-p="cancel" data-i="${esc(out.id)}">Hætta við boðið</button><button class="soft" data-p="close">Loka</button>`,'inv');
-  const o=app.opts(),gs=hub.groups;
-  dialog(`<h2>Bjóða í leik: ${esc(x.name)}</h2>${on?'':'<p>Er ekki á síðunni núna. Boðið fer sem tilkynning ef kveikt er á þeim, og gildir í sólarhring.</p>'}
-    <label for="ig">Hópur<select id="ig"><option value="">Bara við tvö</option>${gs.map(g=>`<option value="${esc(g.t)}"${g.t===x.g[0]?' selected':''}>${esc(g.name||'Ónefndur hópur')}</option>`).join('')}</select></label>
+  const o=app.opts(),run=hub.open.find(g=>g.uid===uid),st=app.versus(x.name);
+  if(run)return dialog(`<h2>${esc(x.name)}</h2>${st}<p>${TURN[run.turn]}.</p><button data-p="open" data-x="${esc(run.t)}">Halda áfram í leiknum</button><button class="soft" data-p="close">Loka</button>`,'inv');
+  dialog(`<h2>${esc(x.name)}</h2>${st}<h3>Bjóða í leik</h3>${on?'':'<p>Er ekki á síðunni núna. Boðið fer sem tilkynning ef kveikt er á þeim, og gildir í sólarhring.</p>'}
     <div class="opts"><label for="it">Spilað upp í<select id="it">${[21,31,51].map(n=>`<option${n===o.target?' selected':''}>${n}</option>`).join('')}</select></label><label for="ib">Má byggja?<select id="ib"><option value="1">Já</option><option value="0"${o.build?'':' selected'}>Nei</option></select></label></div>
     <p id="imsg" role="status"></p><button data-p="invite" data-u="${esc(uid)}">Senda boð</button><button class="soft" data-p="close">Hætta við</button>`,'inv');
 }
@@ -172,10 +177,10 @@ async function dropPush(){
 
 const act={
   close:closeDlg,user:b=>userDlg(b.dataset.u),
-  open:b=>{$('toast').dataset.k='';$('toast').hidden=true;app.open(b.dataset.x)},
+  open:b=>{closeDlg();$('toast').dataset.k='';$('toast').hidden=true;app.open(b.dataset.x)},
   async invite(b){
     b.disabled=true;
-    const e=await ask({a:'invite',uid:b.dataset.u,t:$('ig').value||null,opts:{target:+$('it').value,build:$('ib').value==='1'}});
+    const e=await ask({a:'invite',uid:b.dataset.u,opts:{target:+$('it').value,build:$('ib').value==='1'}});
     if(e){b.disabled=false;$('imsg').textContent=e}else{closeDlg();note('Boðið er sent. Leikurinn opnast þegar það er þegið.')}
   },
   async cancel(b){await ask({a:'cancel',id:b.dataset.i});closeDlg()},

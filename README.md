@@ -21,8 +21,8 @@ Kasína fyrir tvo, hvor í sínum síma. Enginn þarf aðgang, bara hlekk á bor
 - `public/people.js`: aðgangar, hverjir eru á síðunni, boð og tilkynningar
 - `public/sw.js`: tekur við tilkynningum
 - `src/index.js`: tekur við beiðnum og athugar innskráningu
-- `src/table.js`: eitt borð (hópur), leikurinn og stigataflan
-- `src/hub.js`: notendur, lotur, hverjir eru tengdir og boð
+- `src/table.js`: eitt borð með tveimur sætum og leiknum sem er í gangi
+- `src/hub.js`: notendur, hverjir eru tengdir, boð, leikir í gangi og úrslit milli spilara
 - `src/push.js`: dulkóðun og sending tilkynninga
 
 ## Öryggi

@@ -120,6 +120,8 @@ export function play(g0,p,card,act,idx=[],v){
       g.sum=score(g.taken,g.sweeps,g.last);
       g.scores=g.scores.map((s,i)=>s+g.sum.tot[i]);
       const [a,b]=g.scores;
+      const z=g.tot||{sv:[0,0],ti:[0,0]};
+      g.tot={sv:z.sv.map((x,i)=>x+g.sweeps[i]),ti:z.ti.map((x,i)=>x+(g.taken[i].includes('T10')?1:0))};
       g.phase=Math.max(a,b)>=g.target&&a!==b?'done':'sum';
     }
   }

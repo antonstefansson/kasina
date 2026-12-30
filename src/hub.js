@@ -34,6 +34,11 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS met(a TEXT, b TEXT, at INTEGER, PRIMARY KEY(a, b));
       CREATE TABLE IF NOT EXISTS pairs(k TEXT PRIMARY KEY, t TEXT);
       CREATE TABLE IF NOT EXISTS invites(id TEXT PRIMARY KEY, a TEXT, b TEXT, t TEXT, name TEXT, opts TEXT, at INTEGER);
+      CREATE TABLE IF NOT EXISTS games(id TEXT PRIMARY KEY, a TEXT, an TEXT, b TEXT, bn TEXT, sa INTEGER, sb INTEGER, va INTEGER, vb INTEGER, ta INTEGER, tb INTEGER, at INTEGER, del INTEGER DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS games_a ON games(a, at);
+      CREATE INDEX IF NOT EXISTS games_b ON games(b, at);
+      CREATE TABLE IF NOT EXISTS active(t TEXT PRIMARY KEY, a TEXT, an TEXT, b TEXT, bn TEXT, turn INTEGER, at INTEGER);
+      CREATE TABLE IF NOT EXISTS seen(t TEXT, uid TEXT, PRIMARY KEY(t, uid));
     `);
     this.hits = new Map();
     ctx.blockConcurrencyWhile(async () => {
@@ -138,19 +143,56 @@ export class Hub extends DurableObject {
   view(uid, on) {
     const me = this.one('SELECT name FROM users WHERE id=?', uid);
     if (!me) return null;
-    const shared = {};
-    for (const r of this.rows('SELECT o.uid, o.t FROM groups g JOIN groups o ON o.t=g.t AND o.uid<>g.uid WHERE g.uid=? ORDER BY o.at DESC', uid)) (shared[r.uid] ||= []).push(r.t);
     const nm = id => this.one('SELECT name FROM users WHERE id=?', id)?.name || '?';
     const by = (a, b) => a.name.localeCompare(b.name);
     this.rows('DELETE FROM invites WHERE at < ?', Date.now() - DAY);
     return {
       me: { uid, name: me.name }, vapid: this.vapid.pub,
-      online: [...on].filter(([id]) => id !== uid).map(([id, play]) => ({ uid: id, name: nm(id), play, g: shared[id] || [] })).sort(by),
-      met: this.rows('SELECT u.id uid, u.name FROM met m JOIN users u ON u.id=m.b WHERE m.a=? ORDER BY m.at DESC LIMIT 50', uid).filter(x => !on.has(x.uid)).map(x => ({ ...x, g: shared[x.uid] || [] })).sort(by),
-      inv: this.rows('SELECT * FROM invites WHERE a=? OR b=? ORDER BY at', uid, uid).map(i => ({ id: i.id, out: i.a === uid, uid: i.a === uid ? i.b : i.a, name: nm(i.a === uid ? i.b : i.a), group: i.name, opts: JSON.parse(i.opts) })),
-      groups: this.rows('SELECT t, name FROM groups WHERE uid=? ORDER BY at DESC', uid),
+      online: [...on].filter(([id]) => id !== uid).map(([id, play]) => ({ uid: id, name: nm(id), play })).sort(by),
+      met: this.rows('SELECT u.id uid, u.name FROM met m JOIN users u ON u.id=m.b WHERE m.a=? ORDER BY m.at DESC LIMIT 50', uid).filter(x => !on.has(x.uid)).sort(by),
+      inv: this.rows('SELECT * FROM invites WHERE a=? OR b=? ORDER BY at', uid, uid).map(i => ({ id: i.id, out: i.a === uid, uid: i.a === uid ? i.b : i.a, name: nm(i.a === uid ? i.b : i.a), opts: JSON.parse(i.opts) })),
+      open: this.rows('SELECT * FROM active WHERE a=? OR b=? ORDER BY at DESC LIMIT 30', uid, uid).map(r => { const i = r.a === uid ? 0 : 1; return { t: r.t, uid: i ? r.a : r.b, name: i ? r.an : r.bn, turn: r.turn < 0 ? 'sum' : r.turn === i ? 'me' : 'them' }; }),
     };
   }
+  // Allir kláraðir leikir notandans, á sama sniði og stigatafla borðsins
+  games(uid) {
+    const nm = {}, name = (id, n) => (id ? (nm[id] ??= this.one('SELECT name FROM users WHERE id=?', id)?.name || n) : n);
+    return Object.fromEntries(this.rows('SELECT * FROM games WHERE (a=? OR b=?) AND del=0 ORDER BY at DESC LIMIT 1000', uid, uid).map(r => [r.id,
+      { names: [name(r.a, r.an), name(r.b, r.bn)], scores: [r.sa, r.sb], at: r.at, ...(r.va !== null && { sv: [r.va, r.vb], ti: [r.ta, r.tb] }) }]));
+  }
+  pushGames(...uids) { for (const u of new Set(uids)) if (u && this.ctx.getWebSockets(u).length) this.to(u, { games: this.games(u) }); }
+  save(id, r, uids) {
+    const n = i => String(r.names[i]).slice(0, 16), k = x => (x ? x : [null, null]);
+    this.rows(`INSERT INTO games VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET a=CASE WHEN a='' THEN excluded.a ELSE a END, b=CASE WHEN b='' THEN excluded.b ELSE b END`,
+      id, uids[0], n(0), uids[1], n(1), r.scores[0], r.scores[1], ...k(r.sv), ...k(r.ti), r.at);
+  }
+  result(id, r, uids) { this.save(id, r, uids); this.pushGames(...uids); }
+  tick(s) {
+    if (!s.on || !s.uids.some(Boolean)) this.rows('DELETE FROM active WHERE t=?', s.t);
+    else this.rows('INSERT OR REPLACE INTO active VALUES(?,?,?,?,?,?,?)', s.t, s.uids[0], s.names[0], s.uids[1], s.names[1], s.turn, Date.now());
+    const on = this.online();
+    for (const u of new Set(s.uids)) if (u && this.ctx.getWebSockets(u).length) this.to(u, { hub: this.view(u, on) });
+  }
+  // Sækir eldri leiki af borðum sem notandinn hefur spilað við. Nafnið í leiknum þarf að passa við aðganginn.
+  async collect(uid, ts) {
+    const me = this.one('SELECT name FROM users WHERE id=?', uid), eq = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+    if (!me) return;
+    for (const t of ts) {
+      if (this.one('SELECT 1 FROM seen WHERE t=? AND uid=?', t, uid)) continue;
+      const { status, res } = await this.env.TABLE.get(this.env.TABLE.idFromName(t)).info(t);
+      const mates = this.rows('SELECT u.id, u.name FROM groups g JOIN users u ON u.id=g.uid WHERE g.t=?', t);
+      const who = n => mates.find(x => eq(x.name, n))?.id || '';
+      for (const [id, r] of Object.entries(res)) if (r.names.some(n => eq(n, me.name))) {
+        const u = r.names.map(who);
+        this.save(id, r, u);
+        if (u[0] && u[1] && u[0] !== u[1]) this.meet(u[0], u[1]);
+      }
+      if (status.uids.includes(uid)) this.tick(status);
+      this.rows('INSERT OR IGNORE INTO seen VALUES(?,?)', t, uid);
+      this.pushGames(...mates.map(x => x.id));
+    }
+  }
+
   send(ws, m) { try { ws.send(JSON.stringify(m)); } catch {} }
   to(uid, m) { for (const ws of this.ctx.getWebSockets(uid)) this.send(ws, m); }
   all() {
@@ -180,8 +222,27 @@ export class Hub extends DurableObject {
     if (m.a === 'who') return this.send(ws, { hub: this.view(uid, this.online()) });
     if (m.a === 'groups') {
       if (!Array.isArray(m.list)) return 'bad';
-      for (const g of m.list.slice(0, 50)) if (T.test(g?.t)) this.group(uid, g.t, g.name);
+      const ts = m.list.slice(0, 50).map(g => g?.t).filter(t => T.test(t));
+      for (const t of ts) this.group(uid, t, '');
+      await this.collect(uid, this.rows('SELECT t FROM groups WHERE uid=?', uid).map(g => g.t));
+      this.send(ws, { games: this.games(uid) });
       return this.all();
+    }
+    // Leikur spilaður á einum síma
+    if (m.a === 'local') {
+      const r = m.r, me = this.one('SELECT name FROM users WHERE id=?', uid)?.name.toLowerCase();
+      if (!/^[0-9a-z]{4,20}$/.test(m.id) || !Array.isArray(r?.names) || !Array.isArray(r?.scores)) return 'bad';
+      const names = [0, 1].map(i => String(r.names[i] ?? '').replace(/\s+/g, ' ').trim().slice(0, 16)), scores = [0, 1].map(i => Number(r.scores[i])), at = Number(r.at);
+      const i = names.findIndex(n => n.toLowerCase() === me), pair = a => Array.isArray(a) && a.length === 2 && a.every(x => Number.isInteger(x) && x >= 0 && x < 1000);
+      if (i < 0 || !names[1 - i] || names[0].toLowerCase() === names[1].toLowerCase() || !pair(scores) || !Number.isFinite(at) || this.one('SELECT 1 FROM games WHERE id=?', m.id)) return 'bad';
+      const other = this.one('SELECT u.id FROM met m JOIN users u ON u.id=m.b WHERE m.a=? AND u.lname=?', uid, names[1 - i].toLowerCase())?.id || '';
+      return this.result(m.id, { names, scores, at, ...(pair(r.sv) && pair(r.ti) && { sv: r.sv, ti: r.ti }) }, i ? [other, uid] : [uid, other]);
+    }
+    if (m.a === 'delgame') {
+      const g = this.one('SELECT a, b FROM games WHERE id=? AND (a=? OR b=?)', String(m.id), uid, uid);
+      if (!g) return 'bad';
+      this.rows('UPDATE games SET del=1 WHERE id=?', String(m.id));
+      return this.pushGames(g.a, g.b);
     }
     if (m.a === 'invite') return this.invite(uid, m);
     if (m.a === 'cancel') { this.rows('DELETE FROM invites WHERE id=? AND a=?', String(m.id), uid); return this.all(); }
@@ -198,7 +259,8 @@ export class Hub extends DurableObject {
       return (await this.push(uid, { title: 'Kasína', body: 'Tilkynningar virka!', url: '/', tag: 'test' })) ? undefined : 'push';
     }
     if (m.a === 'erase') {
-      for (const [q, n] of [['DELETE FROM groups WHERE uid=?', 1], ['DELETE FROM met WHERE a=? OR b=?', 2], ['DELETE FROM invites WHERE a=? OR b=?', 2], ['DELETE FROM users WHERE id=?', 1]]) this.rows(q, ...Array(n).fill(uid));
+      for (const [q, n] of [['DELETE FROM groups WHERE uid=?', 1], ['DELETE FROM met WHERE a=? OR b=?', 2], ['DELETE FROM invites WHERE a=? OR b=?', 2], ['DELETE FROM seen WHERE uid=?', 1], ['DELETE FROM users WHERE id=?', 1]]) this.rows(q, ...Array(n).fill(uid));
+      this.rows("UPDATE games SET a='' WHERE a=?", uid); this.rows("UPDATE games SET b='' WHERE b=?", uid); this.rows("DELETE FROM games WHERE a='' AND b=''");
       this.drop(uid);
       return this.all();
     }
@@ -218,17 +280,9 @@ export class Hub extends DurableObject {
     if (!to || !me || to.id === uid) return 'bad';
     if (!this.here(to.id) && !this.one('SELECT 1 FROM met WHERE a=? AND b=?', uid, to.id)) return 'gone';
     if (this.over('inv:' + uid, 30, 36e5)) return 'slow';
-    let t = m.t, name;
-    if (t) {
-      const g = this.one('SELECT name FROM groups WHERE uid=? AND t=?', uid, String(t));
-      if (!g) return 'bad';
-      name = g.name;
-    } else {
-      const k = [uid, to.id].sort().join('.');
-      t = this.one('SELECT t FROM pairs WHERE k=?', k)?.t;
-      if (!t) this.rows('INSERT INTO pairs VALUES(?,?)', k, t = rnd());
-      name = me.name + ' og ' + to.name;
-    }
+    const k = [uid, to.id].sort().join('.'), name = me.name + ' og ' + to.name;
+    let t = this.one('SELECT t FROM pairs WHERE k=?', k)?.t;
+    if (!t) this.rows('INSERT INTO pairs VALUES(?,?)', k, t = rnd());
     this.rows('DELETE FROM invites WHERE a=? AND b=?', uid, to.id);
     this.rows('INSERT INTO invites VALUES(?,?,?,?,?,?,?)', rnd(), uid, to.id, t, name, JSON.stringify(cleanOpts(m.opts)), Date.now());
     this.all();
@@ -247,7 +301,7 @@ export class Hub extends DurableObject {
     const r = await this.env.TABLE.get(this.env.TABLE.idFromName(i.t)).start({ t: i.t, name: i.name, players: [from, me], opts: JSON.parse(i.opts) });
     if (r.err) return r.err;
     this.rows('DELETE FROM invites WHERE (a=? AND b=?) OR (a=? AND b=?)', i.a, i.b, i.b, i.a);
-    for (const p of [i.a, i.b]) this.group(p, i.t, r.name);
+    for (const p of [i.a, i.b]) { this.group(p, i.t, r.name); this.rows('INSERT OR IGNORE INTO seen VALUES(?,?)', i.t, p); }
     this.meet(i.a, i.b);
     this.to(uid, { go: i.t });
     this.to(i.a, { go: i.t, by: me.name });

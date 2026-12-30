@@ -59,12 +59,12 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
   <style>
   #home{display:flex;flex-direction:column}#home>*{flex:none}#home>.pane{margin-bottom:16px}
   #home>p{width:100%}
-  #home.linked #out{order:1;margin-top:16px}#home.linked :is(#grp,#board){order:2}
+  #home.linked #out{order:1;margin-top:16px}#home.linked #board{order:2}
   .link{background:none;color:var(--wool);text-decoration:underline;padding:8px}
-  #af{display:grid;gap:12px}#plist{display:grid;gap:8px}#plist h3{font-size:19px;margin-top:8px}
-  .per{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;text-align:left;min-height:54px;background:var(--red);color:var(--wool)}
+  #af{display:grid;gap:12px}#plist,#rlist{display:grid;gap:8px}#plist h3{font-size:19px;margin-top:8px}
+  .per{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px;align-items:center;text-align:left;min-height:54px;background:var(--red);color:var(--wool)}
   .per.on{background:var(--wool);color:var(--ink)}
-  .per strong{font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.per small{font-size:14px;font-weight:700}
+  .per strong{font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.per em{font:700 22px/1 "Zilla Slab",Georgia,serif;white-space:nowrap}.per small{font-size:14px;font-weight:700}
   .dot{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 2px currentColor}.on .dot{background:#1c8a4a;box-shadow:none}
   .rowb{display:flex;flex-wrap:wrap;gap:8px}.rowb button{flex:1 1 130px}
   .code{font:700 30px/1.2 ui-monospace,Menlo,monospace;background:var(--wool);color:var(--ink);border-radius:12px;padding:14px;text-align:center;user-select:all}
@@ -85,6 +85,10 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
     <button class="soft" id="ain" hidden>Ég á aðgang</button>
     <button class="link" id="arec">Gleymt lykilorð?</button>
   </section>
+  <section class="pane" id="runs" hidden>
+    <h2>Leikir í gangi</h2>
+    <div id="rlist"></div>
+  </section>
   <section class="pane" id="people" hidden>
     <h2>Á síðunni núna</h2>
     <div id="plist"></div>
@@ -95,10 +99,11 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
   </div>
   <div class="two">
     <section class="pane">
-      <h2>Hvor í sínum síma</h2>
+      <h2>Spila með hlekk</h2>
       <p id="onmsg">Augnablik…</p>
       <label for="myname" id="mynamel">Nafnið þitt<input id="myname" maxlength="16" autocomplete="off"></label>
       <button id="sit" disabled>Setjast við borðið</button>
+      <button id="new" class="soft" hidden>Nýtt borð</button>
       <button id="free" class="soft" hidden>Losa borðið</button>
     </section>
     <section class="pane">
@@ -109,21 +114,7 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
       <button id="resume" class="soft" hidden>Halda áfram með síðasta spil</button>
     </section>
   </div>
-  <style>
-  #grp{margin-top:16px}
-  .pane .soft{box-shadow:inset 0 0 0 2px var(--wool)}
-  #groups{display:flex;flex-wrap:wrap;gap:8px}#groups:empty{display:none}
-  .chip{background:var(--red);color:var(--wool);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .chip[aria-pressed=true]{background:var(--sky);color:var(--ink)}
-  .chip.add{background:none;box-shadow:inset 0 0 0 2px var(--wool)}
-  </style>
-  <section class="pane" id="grp">
-    <h2>Hópurinn</h2>
-    <div id="groups"></div>
-    <label for="gname">Nafn á hópnum<input id="gname" maxlength="24" autocomplete="off" enterkeyhint="done"></label>
-    <button id="invite" class="soft" hidden>Bjóða í hópinn</button>
-    <p class="note">Hver hópur á sitt borð og sína stigatöflu.</p>
-  </section>
+  <style>.pane .soft{box-shadow:inset 0 0 0 2px var(--wool)}</style>
   <style>
   #board{margin-top:32px;display:grid;gap:16px}
   #duels{display:grid;gap:16px}
@@ -135,6 +126,8 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
   .tally strong{display:block;overflow-wrap:anywhere}
   .tally em{display:block;font:700 72px/1 "Zilla Slab",Georgia,serif}
   .tally .lead em{color:var(--suit)}
+  .xtra{text-align:center;margin-top:10px;font-weight:700}
+  .vs{background:var(--wool);color:var(--ink);border-radius:16px;padding:14px}
   .tally small{font-size:14px}
   .duel ol{list-style:none;margin:14px 0 0;padding:0}
   .duel li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;border-top:1px solid #2314182e;font-size:15px}
@@ -142,7 +135,7 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
   .duel li button{background:none;color:var(--ink);padding:8px;font-size:14px;font-weight:700;text-decoration:underline}
   </style>
   <section id="board">
-    <h2 id="btitle">Stigatafla hópsins</h2>
+    <h2 id="btitle">Stigatafla</h2>
     <div id="duels"></div>
   </section>
   <section class="pane" id="set" hidden style="margin-top:32px">
