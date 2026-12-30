@@ -1,4 +1,5 @@
 import {EMOTES,worth,val,itemVal,canTake,split,withOwn,buildVals,keeps,mustTake,play,newGame,nextDeal} from './engine.js';
+import {start,user,tell,syncGroups} from './people.js';
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const store={get(k){try{return JSON.parse(localStorage.getItem('kasina-'+k))}catch{return null}},set(k,v){try{localStorage.setItem('kasina-'+k,JSON.stringify(v))}catch{}}};
 const SU={S:'♠',H:'♥',T:'♦',L:'♣'},SN={S:'spaði',H:'hjarta',T:'tígull',L:'lauf'},RK={1:'Á',11:'G',12:'D',13:'K'};
@@ -54,7 +55,7 @@ function remember(){
   if(!T||!fresh||!(D.name||D.seats.some(Boolean)||Object.keys(res).length))return;
   const o=gs.find(x=>x.t===T);if(o&&o.name===D.name)return;
   if(o)o.name=D.name;else gs.push({t:T,name:D.name});
-  store.set('groups',gs);
+  store.set('groups',gs);syncGroups();
 }
 function groupsUi(){
   remember();
@@ -104,7 +105,7 @@ function home(){
   function btns(){
     $('sit').disabled=!ready||busy||(full&&s<0);
     $('sit').textContent=s>=0?'Aftur að borðinu':'Setjast við borðið';
-    $('mynamel').hidden=s>=0||full;
+    $('mynamel').hidden=s>=0||full||!!user;
     $('invite').hidden=!T;
     $('invite').textContent=copied==='inv'?'Hlekkurinn er afritaður':'Bjóða í hópinn';
     $('free').hidden=!(ready&&full&&s<0);
@@ -113,6 +114,7 @@ function home(){
 }
 /* Leikur */
 function draw(){
+  tell();
   if(mode==='on'&&D&&seat()<0)mode='home';
   const g=G(),inGame=mode!=='home';
   $('home').hidden=inGame;board();$('game').hidden=!inGame;
@@ -258,8 +260,8 @@ $('invite').onclick=act.invite;
 $('sit').onclick=async()=>{
   auto=true;
   if(seat()>=0){mode='on';return draw()}
-  const name=nm('myname','Spilari '+((D?.seats||[]).filter(Boolean).length+1));
-  store.set('name',name);
+  const name=user?.name||nm('myname','Spilari '+((D?.seats||[]).filter(Boolean).length+1));
+  if(!user)store.set('name',name);
   if(!T||!fresh){
     const gn=$('gname').value.trim();
     busy=true;draw();const ok=await ensure();busy=false;
@@ -295,7 +297,7 @@ function connect(){
   if(ws){ws.onclose=ws.onmessage=ws.onopen=null;ws.close()}
   fresh=false;
   const s=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws/'+T);
-  s.onopen=()=>s.send(JSON.stringify({a:'hello',key:memKey,n:0}));
+  s.onopen=()=>s.send(JSON.stringify({a:'hello',key:memKey,vis:!document.hidden,n:0}));
   s.onmessage=e=>{
     if(e.data==='pong'){clearTimeout(pong);pong=0;return}
     const m=JSON.parse(e.data);
@@ -318,9 +320,30 @@ function check(){
   if(ws?.readyState===1){if(!pong){ws.send('ping');pong=setTimeout(()=>{pong=0;connect()},4000)}}
   else if(ws?.readyState!==0){tries=0;connect()}
 }
-document.addEventListener('visibilitychange',check);addEventListener('online',check);setInterval(check,25000);
+document.addEventListener('visibilitychange',()=>{if(ws?.readyState===1)ws.send(JSON.stringify({a:'vis',v:!document.hidden}));check()});addEventListener('online',check);setInterval(check,25000);
 addEventListener('hashchange',()=>{if(fromHash()){D=null;res={};mode='home';auto=true;$('gname').value='';connect()}draw()});
 
 $('myname').value=store.get('name')||'';
 L=store.get('L');
-fromHash();draw();connect();
+fromHash();
+function openT(t){
+  menu=false;ask='';err='';
+  if(t===T&&fresh){if(seat()>=0)mode='on';else{mode='home';auto=true}}
+  else{setT(t);D=null;res={};mode='home';auto=true;connect()}
+  draw();
+}
+start({
+  open:openT,opts,groups:()=>gs,
+  home(){mode='home';draw()},
+  free:()=>mode==='home'||(mode==='on'&&!D?.g),
+  playing:()=>mode!=='home'&&G()?.phase==='play',
+  linked:()=>!!T&&!gs.some(x=>x.t===T)&&location.hash.length>1,
+  onUser(typed){D=null;auto=!typed;connect();draw()},
+  onLogout(){gs=[];store.set('groups',gs);T='';store.set('T','');D=null;res={};mode='home';if(ws){ws.onclose=null;ws.close();ws=null}fresh=false;history.replaceState(null,'',location.pathname);draw()},
+  onGroups(list){
+    let ch=false;
+    for(const g of list){const o=gs.find(x=>x.t===g.t);if(!o){gs.push({t:g.t,name:g.name});ch=true}else if(!o.name&&g.name){o.name=g.name;ch=true}}
+    if(ch){store.set('groups',gs);draw()}
+  },
+});
+draw();connect();

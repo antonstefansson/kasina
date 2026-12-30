@@ -17,8 +17,18 @@ Kasína fyrir tvo, hvor í sínum síma. Enginn þarf aðgang, bara hlekk á bor
 ## Skrárnar
 
 - `public/engine.js`: reglurnar og stigin, bæði fyrir vafra og þjón
-- `public/app.js` og `public/index.html`: útlitið
-- `src/index.js`: þjónninn. Hvert borð er eitt Durable Object sem geymir leikinn og stigatöfluna.
+- `public/app.js`: leikurinn og forsíðan
+- `public/people.js`: aðgangar, hverjir eru á síðunni, boð og tilkynningar
+- `public/sw.js`: tekur við tilkynningum
+- `src/index.js`: tekur við beiðnum og athugar innskráningu
+- `src/table.js`: eitt borð (hópur), leikurinn og stigataflan
+- `src/hub.js`: notendur, lotur, hverjir eru tengdir og boð
+- `src/push.js`: dulkóðun og sending tilkynninga
+
+## Öryggi
 
 Þjónninn gefur spilin og athugar hvern leik. Hvor spilari fær bara sína hönd senda.
+Lykilorð eru teygð í vafranum og söltuð á þjóninum, og fara aldrei þangað ódulin.
+Lyklar fyrir tilkynningar verða til á þjóninum við fyrstu notkun og eru ekki í þessu repo.
 Hver sem er með hlekkinn á borð getur sest þar, losað það og eytt leikjum af stigatöflunni.
+Allir sem finna síðuna geta búið til aðgang og séð nöfn þeirra sem eru innskráðir.

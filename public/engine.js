@@ -125,3 +125,10 @@ export function play(g0,p,card,act,idx=[],v){
   }
   return g;
 }
+
+// Síðasta útspil í einni línu, fyrir tilkynningar
+export function moveLine(g){
+  const m=g.move;if(!m)return g.names[g.dealer]+' gaf';
+  const S={S:'♠',H:'♥',T:'♦',L:'♣'},R={1:'Á',11:'G',12:'D',13:'K',14:'Á'},c=x=>S[x[0]]+(R[val(x)]||val(x)),n=g.names[m.p];
+  return m.act==='take'?`${n} tók ${m.cs.map(c).join(' ')} með ${c(m.card)}${m.sweep?' og fékk svipp':''}`:m.act==='build'?`${n} byggði ${R[m.v]||m.v} með ${c(m.card)}`:`${n} lagði út ${c(m.card)}`;
+}
