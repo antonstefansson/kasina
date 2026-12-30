@@ -125,7 +125,7 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
 .opp div{display:flex;gap:4px;min-height:45px}
 .opp .c{border-radius:5px;border-width:2px}
 .opp p{font-size:15px;line-height:1.3}
-#cloth{background:var(--deep);border-radius:16px;display:flex;flex-direction:column;overflow:hidden}
+#cloth{position:relative;background:var(--deep);border-radius:16px;display:flex;flex-direction:column;overflow:hidden}
 #cloth .knit{flex:none;height:21px;background-size:24px 21px;opacity:.9}
 #last{flex:none;background:var(--sky);color:var(--ink);text-align:center;font:700 24px/1 "Zilla Slab",Georgia,serif;padding:10px;animation:last .5s ease-out 3}
 @keyframes last{50%{background:#fff}}
@@ -138,6 +138,22 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
 .it u{position:absolute;right:-4px;top:-12px;background:var(--sky);color:var(--ink);text-decoration:none;border-radius:99px;padding:1px 10px;font-weight:800;font-size:14px;z-index:1}
 .it .nu{box-shadow:0 0 0 3px #fff8}
 .sel .c,.c.sel{outline:4px solid var(--sky);transform:translateY(-6px)}
+#move{flex:none;text-align:center;padding:9px 8px 0;font-size:15px;line-height:1.95}
+.m{display:inline-block;background:#fff;color:var(--ink);border-radius:6px;padding:0 6px;font:700 18px/1.45 "Zilla Slab",Georgia,serif;white-space:nowrap}
+.m.r{color:var(--suit)}.m.top{box-shadow:0 0 0 3px var(--sky)}
+.talk{margin-left:auto;padding:6px 12px;font-size:14px;box-shadow:inset 0 0 0 2px #fff5}
+#show{position:absolute;inset:0;z-index:2;background:#4a0b17f2;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:10px;animation:pop .25s ease-out}
+#show p{font:700 24px/1.1 "Zilla Slab",Georgia,serif;text-align:center}#show .sv{color:var(--sky);font-size:32px}
+#show div{display:flex;flex-wrap:wrap;gap:16px 12px;justify-content:center}
+#show .row{flex-wrap:nowrap;align-items:center;gap:14px;max-width:100%}#show .row p{font-size:19px}
+#show .used{--w:clamp(70px,21vw,104px);flex:none}#show .got{--w:clamp(42px,12vw,60px);gap:16px 8px}
+#show .top{box-shadow:0 0 0 5px var(--sky)}#show .used .top{animation:beat .45s ease-out 3}
+#show s{position:absolute;left:50%;bottom:-11px;transform:translateX(-50%);background:var(--sky);color:var(--ink);text-decoration:none;border-radius:99px;padding:1px 9px;font:800 13px/1.5 "Nunito Sans",system-ui,sans-serif;white-space:nowrap}
+@keyframes beat{50%{transform:scale(1.1)}}
+@keyframes pop{0%{opacity:0;transform:scale(.9)}}
+#emo{position:fixed;z-index:7;left:12px;right:12px;bottom:12px;max-width:560px;margin:auto;display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--ink);border-radius:16px;padding:12px}
+.say{position:fixed;z-index:8;left:50%;translate:-50% 0;width:max-content;max-width:88vw;background:var(--wool);color:var(--ink);border-radius:22px;padding:12px 24px;font:700 32px/1.1 "Zilla Slab",Georgia,serif;text-align:center;box-shadow:0 0 0 4px var(--ink);pointer-events:none;overflow-wrap:anywhere;animation:pop .25s ease-out}
+#sayop{top:84px}#sayme{bottom:150px;font-size:25px}
 #turn{text-align:center;border-radius:12px;padding:7px 12px;font:600 18px/1.2 "Zilla Slab",Georgia,serif;overflow-wrap:anywhere}
 #turn strong,#turn span{display:block}#turn span{font:700 15px/1.3 "Nunito Sans",system-ui,sans-serif}
 #turn.my{background:var(--wool);color:var(--ink);font-weight:700;font-size:25px;animation:turn .45s ease-out 3}
@@ -153,16 +169,19 @@ input,select{min-height:46px;width:100%;border:0;border-radius:10px;background:v
 #over input{user-select:all}#over ul{margin:0;padding-left:20px;display:grid;gap:6px}
 table{width:100%;border-collapse:collapse}td,th{padding:7px 4px;text-align:right;border-bottom:1px solid #fff3}td:first-child,th:first-child{text-align:left}
 tr.sum td{font:700 26px/1.1 "Zilla Slab",serif;border:0}
-@media(max-height:620px){:root{--w:clamp(46px,13vw,64px)}#hand{--w:clamp(52px,16vw,70px)}}
+@media(max-height:620px){#cloth .knit{display:none}:root{--w:clamp(46px,13vw,64px)}#hand{--w:clamp(52px,16vw,70px)}}
 </style>
 <main id="game" hidden>
   <div class="bar" id="bar"></div>
   <div class="opp" id="opp"></div>
-  <section id="cloth" aria-label="Borðið"><div class="knit" aria-hidden="true"></div><p id="last" hidden>Síðasta gjöfin</p><div id="items"></div></section>
+  <section id="cloth" aria-label="Borðið"><div class="knit" aria-hidden="true"></div><p id="last" hidden>Síðasta gjöfin</p><p id="move"></p><div id="show" hidden></div><div id="items"></div></section>
   <div id="turn" role="status"><strong id="who"></strong><span id="hint"></span></div>
   <div id="acts" aria-live="polite"></div>
   <div id="hand" aria-label="Höndin þín"></div>
 </main>
+<div id="emo" role="group" aria-label="Skilaboð" hidden></div>
+<p id="sayop" class="say" role="status" hidden></p>
+<p id="sayme" class="say" role="status" hidden></p>
 <div id="over" role="dialog" aria-modal="true" hidden></div>
 
 <script type="module" src="app.js"></script>

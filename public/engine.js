@@ -1,6 +1,9 @@
 // Reglurnar. Bæði vafrinn og þjónninn nota þessa skrá.
 export const val=c=>+c.slice(1), clone=o=>JSON.parse(JSON.stringify(o));
 export const itemVal=t=>t.v||val(t.cards[0]);
+export const EMOTES=['Hæ!','Hey!','Vel gert!','Píka!','Pungur!','Heppni!','Úff!','Takk fyrir mig!'];
+// Stig sem spilið sjálft gefur
+export const worth=c=>c==='T10'?5:c==='S2'?2:val(c)===1?1:0;
 // Er hægt að skipta tölunum í hópa sem hver er nákvæmlega v?
 export function part(a,v){
   if(!a.length)return true;

@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { play, merge, newGame, nextDeal } from '../public/engine.js';
+import { EMOTES, play, merge, newGame, nextDeal } from '../public/engine.js';
 
 const ID = /^[0-9a-v]{20}$/, GAME = /^[0-9a-z]{4,20}$/, MAX_RESULTS = 2000;
 const name = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Spilari';
@@ -100,6 +100,14 @@ export class Table extends DurableObject {
       if (!GAME.test(m.id)) return 'bad';
       await this.ctx.storage.delete('r:' + m.id); delete this.res[m.id];
       return this.all(true);
+    }
+    if (m.a === 'emote') {
+      if (me < 0 || !Number.isInteger(m.i) || !EMOTES[m.i]) return 'bad';
+      const now = Date.now(); this.said ||= {};
+      if (now - (this.said[me] || 0) < 800) return 'bad';
+      this.said[me] = now;
+      for (const w of this.ctx.getWebSockets()) if (w.deserializeAttachment()?.key) this.send(w, { emote: { p: me, i: m.i } });
+      return;
     }
     if (me < 0 || !g) return 'bad';
     if (m.id !== g.id) return 'stale';
