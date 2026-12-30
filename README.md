@@ -32,7 +32,7 @@ Kasína fyrir tvo, hvor í sínum síma. Enginn þarf aðgang, bara hlekk á bor
 Þjónninn gefur spilin og athugar hvern leik. Hvor spilari fær bara sína hönd senda.
 Lykilorð eru teygð í vafranum og söltuð á þjóninum, og fara aldrei þangað ódulin.
 Lyklar fyrir tilkynningar verða til á þjóninum við fyrstu notkun og eru ekki í þessu repo.
-Hver sem er með hlekkinn á borð getur sest þar, losað það og eytt leikjum af stigatöflunni.
+Hver sem er með hlekkinn á borð getur sest þar og losað það. Kláruðum leikjum er ekki hægt að eyða.
 Spjallið er dulkóðað enda á milli (`public/e2e.js`): ECDH P-256, HKDF og AES-256-GCM. Einkalykillinn er læstur með lykilorðinu
 og endurheimtarkóðanum í vafranum, svo þjónninn sér aldrei annað en læstan texta. Hann sér hins vegar hverjir tala saman og hvenær.
 Eins og í öllum vefforritum þarf að treysta þeim sem setur kóðann í loftið, því hann gæti breytt honum.

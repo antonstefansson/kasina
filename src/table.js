@@ -138,11 +138,6 @@ export class Table extends DurableObject {
       if (scores.length !== 2 || !scores.every(x => Number.isInteger(x) && x >= 0 && x < 1000) || !Number.isFinite(at)) return 'bad';
       return this.record(m.id, { names: [name(r.names[0]), name(r.names[1])], scores, at });
     }
-    if (m.a === 'del') {
-      if (!GAME.test(m.id)) return 'bad';
-      await this.ctx.storage.delete('r:' + m.id); delete this.res[m.id];
-      return this.all(true);
-    }
     if (m.a === 'emote') {
       if (me < 0 || !Number.isInteger(m.i) || !EMOTES[m.i]) return 'bad';
       const now = Date.now(); this.said ||= {};

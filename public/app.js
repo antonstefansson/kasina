@@ -7,7 +7,7 @@ const RN={1:'ás',11:'gosi',12:'drottning',13:'kóngur'};
 const rk=c=>RK[val(c)]||val(c),short=c=>SU[c[0]]+'\uFE0E'+rk(c),red=c=>/[HT]/.test(c[0])?' r':'';
 const face=c=>`<b>${rk(c)}</b><i>${SU[c[0]]}\uFE0E</i>`,say=c=>SN[c[0]]+' '+(RN[val(c)]||val(c));
 
-let res={},pend=store.get('pend')||{},all='',del='';
+let res={},pend=store.get('pend')||{},all='';
 let mode='home',L=null,D=null,T='',ws=null,fresh=false,copied='',shown='',busy=false,err='',pass=false,menu=false,ask='',pick=null,sel=new Set(),key='',auto=true;
 const lab=v=>RK[v]||(v===14?'Á':+v);
 const svipp=n=>n+(n%10===1&&n%100!==11?' svippur':' svippir');
@@ -69,15 +69,8 @@ async function ensure(){
 function board(){
   remember();
   $('btitle').textContent=user?'Leikir milli spilara':'Stigatafla';
-  const ds=duels(),h=ranks(ds)+ds.map(d=>`<article class="duel"><div class="tally">${[0,1].map(i=>`<div${d.w[i]>d.w[1-i]?' class="lead"':''}><strong>${esc(d.n[i])}</strong><em>${d.w[i]}</em><small>${d.w[i]%10===1&&d.w[i]%100!==11?'sigur':'sigrar'}, ${d.t[i]} stig alls</small></div>`).join('')}</div>${d.sv||d.ti?`<p class="xtra">${d.sv?`Svippir ${d.sv.join(' – ')}`:''}${d.ti?`<br>Tígultíur ${d.ti.join(' – ')}`:''}</p>`:''}<ol>${(all===d.k?d.g:d.g.slice(0,5)).map(x=>`<li><span>${day(x.at)}<br>${esc(x.n[x.s[0]>x.s[1]?0:1])} vann</span><b>${x.s[0]} – ${x.s[1]}</b><button data-del="${esc(x.id)}">${del===x.id?'Staðfesta':'Eyða'}</button></li>`).join('')}${d.g.length>5&&all!==d.k?`<li><button data-all="${esc(d.k)}">Sýna alla ${d.g.length} leikina</button></li>`:''}</ol></article>`).join('')||'<p>Enginn leikur kláraður enn. Úrslitin birtast hér um leið og annar nær markinu.</p>';
+  const ds=duels(),h=ranks(ds)+ds.map(d=>`<article class="duel"><div class="tally">${[0,1].map(i=>`<div${d.w[i]>d.w[1-i]?' class="lead"':''}><strong>${esc(d.n[i])}</strong><em>${d.w[i]}</em><small>${d.w[i]%10===1&&d.w[i]%100!==11?'sigur':'sigrar'}, ${d.t[i]} stig alls</small></div>`).join('')}</div>${d.sv||d.ti?`<p class="xtra">${d.sv?`Svippir ${d.sv.join(' – ')}`:''}${d.ti?`<br>Tígultíur ${d.ti.join(' – ')}`:''}</p>`:''}<ol>${(all===d.k?d.g:d.g.slice(0,5)).map(x=>`<li><span>${day(x.at)}<br>${esc(x.n[x.s[0]>x.s[1]?0:1])} vann</span><b>${x.s[0]} – ${x.s[1]}</b></li>`).join('')}${d.g.length>5&&all!==d.k?`<li><button data-all="${esc(d.k)}">Sýna alla ${d.g.length} leikina</button></li>`:''}</ol></article>`).join('')||'<p>Enginn leikur kláraður enn. Úrslitin birtast hér um leið og annar nær markinu.</p>';
   if($('duels').dataset.h!==h){$('duels').innerHTML=h;$('duels').dataset.h=h}
-}
-async function erase(id){
-  if(del!==id){del=id;return board()}
-  del='';delete pend[id];store.set('pend',pend);
-  if(user&&games?.[id])err=await hubAsk({a:'delgame',id});
-  else if(res[id])err=await ask_({a:'del',id});
-  draw();
 }
 const standing=g=>{const k=g.names.map(low).sort().join('|'),d=duels().find(x=>x.k===k);return d?`<p><b>Staðan í leikjum: ${esc(d.n[0])} ${d.w[0]} – ${d.w[1]} ${esc(d.n[1])}</b></p>`:''};
 
@@ -272,7 +265,6 @@ document.addEventListener('click',e=>{
   const {a,t,h}=b.dataset;
   if(b.dataset.e){$('emo').hidden=true;ask_({a:'emote',i:+b.dataset.e});return}
   if(!a||a!=='emo')$('emo').hidden=true;
-  if(b.dataset.del)return erase(b.dataset.del);
   if(b.dataset.all){all=b.dataset.all;return board()}
   if(a){act[a](b);draw()}
   else if(h||t){

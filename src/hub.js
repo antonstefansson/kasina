@@ -277,12 +277,6 @@ export class Hub extends DurableObject {
       const other = this.one('SELECT u.id FROM met m JOIN users u ON u.id=m.b WHERE m.a=? AND u.lname=?', uid, names[1 - i].toLowerCase())?.id || '';
       return this.result(m.id, { names, scores, at, ...(pair(r.sv) && pair(r.ti) && { sv: r.sv, ti: r.ti }) }, i ? [other, uid] : [uid, other]);
     }
-    if (m.a === 'delgame') {
-      const g = this.one('SELECT a, b FROM games WHERE id=? AND (a=? OR b=?)', String(m.id), uid, uid);
-      if (!g) return 'bad';
-      this.rows('UPDATE games SET del=1 WHERE id=?', String(m.id));
-      return this.pushGames(g.a, g.b);
-    }
     if (['thread', 'say', 'read', 'unsay', 'reseal'].includes(m.a)) return this.chat(uid, m, ws);
     if (m.a === 'invite') return this.invite(uid, m);
     if (m.a === 'cancel') { this.rows('DELETE FROM invites WHERE id=? AND a=?', String(m.id), uid); return this.all(); }
