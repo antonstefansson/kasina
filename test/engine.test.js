@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { play, canTake, buildVals, newGame, nextDeal, mustTake, split } from '../public/engine.js';
+import { play, canTake, buildVals, newGame, nextDeal, mustTake, split, tgt } from '../public/engine.js';
 
 const L = (...c) => c.map(x => ({ cards: [x] }));
 const G = (h0, h1, table, turn = 0) => ({ phase: 'play', turn, build: true, hands: [h0, h1], table, taken: [[], []], sweeps: [0, 0], last: null, deck: [], scores: [0, 0], target: 21, rev: 0 });
@@ -29,6 +29,18 @@ test('hækka stakan bunka mótspilara, ekki tvennu', () => {
   const b = { cards: ['S5', 'H3'], v: 8, o: 1 };
   assert.deepEqual(buildVals(G(['S2', 'S10'], [], [b]), 0, 'S2', [0]), [10]);
   assert.deepEqual(buildVals(G(['S2', 'S10'], [], [{ ...b, m: true }]), 0, 'S2', [0]), []);
+});
+test('bunkar með sama gildi sameinast', () => {
+  const t = [{ cards: ['S8', 'H3'], v: 11, o: 1 }, ...L('H9')];
+  const g = play(G(['S2', 'S11'], ['H11', 'S4'], t), 0, 'S2', 'build', [1], 11);
+  assert.equal(g.table.length, 1); assert(g.table[0].m); assert.equal(g.table[0].o, 0); assert.equal(g.table[0].cards.length, 4);
+});
+test('eigin bunki fylgir með þegar síðasta spilið er notað', () => {
+  const t = [{ cards: ['S8', 'H3'], v: 11, o: 0 }, ...L('T11')];
+  let g = play(G(['S11', 'S2'], ['H4'], t), 0, 'S11', 'take', [1]);
+  assert.equal(g.table.length, 0); assert.equal(g.sweeps[0], 1);
+  g = play(G(['S11', 'H11'], ['H4'], t), 0, 'S11', 'take', [1]);
+  assert.equal(g.table.length, 1);
 });
 test('bunki raðast í hópa', () => {
   assert.deepEqual(split(['S7', 'H5', 'L9', 'T7'], 14), [['S7', 'T7'], ['L9', 'H5']]);
@@ -60,6 +72,9 @@ test('slembileikir klárast með réttum stigum', () => {
       assert(ms.length, 'spilari er fastur');
       g = play(g, p, ...ms[Math.floor(Math.random() * ms.length)]);
       assert(g);
+      const vs = g.table.filter(t => t.v).map(t => t.v);
+      assert.equal(new Set(vs).size, vs.length);
+      if (g.phase === 'play') for (const t of g.table) if (t.v) assert(g.hands[t.o].some(c => tgt(c) === t.v), 'fastur bunki');
       for (const t of g.table) if (t.v) { const s = split(t.cards, t.v); assert.equal(s.flat().length, t.cards.length); assert.equal(s.length > 1, !!t.m); }
     }
   }

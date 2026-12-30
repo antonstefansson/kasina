@@ -76,9 +76,22 @@ export function score(taken,sweeps,last){
     ['Svippir',...sweeps]];
   return {rows,tot:[1,2].map(i=>rows.reduce((s,r)=>s+r[i],0))};
 }
+// Bunkar með sama gildi verða að einum. Sá sem byggði síðast á hann.
+export function merge(table){
+  const out=[];
+  for(const t of table){
+    const i=t.v?out.findIndex(x=>x.v===t.v):-1;
+    if(i<0)out.push(t);
+    else{const x=out.splice(i,1)[0];out.push({cards:[...x.cards,...t.cards],v:t.v,m:true,o:t.o})}
+  }
+  return out;
+}
+// Ef þetta er síðasta spilið sem tekur eigin bunka fylgir bunkinn með
+export const withOwn=(g,p,card,idx)=>keeps(g,p,card,idx)?idx:[...idx,...g.table.flatMap((t,i)=>t.o===p&&t.v===tgt(card)&&!idx.includes(i)?[i]:[])];
 export function play(g0,p,card,act,idx=[],v){
   const g=clone(g0);
   if(g.phase!=='play'||g.turn!==p||!g.hands[p].includes(card))return null;
+  if(act==='take'&&canTake(g,card,idx))idx=withOwn(g,p,card,idx);
   const its=idx.map(i=>g.table[i]),cs=its.flatMap(t=>t.cards),rest=g.table.filter((_,i)=>!idx.includes(i));
   let sweep=false;
   if(act==='take'){
@@ -88,7 +101,7 @@ export function play(g0,p,card,act,idx=[],v){
   }else if(act==='build'){
     if(!buildVals(g,p,card,idx).includes(v))return null;
     const m=its.some(t=>t.m)||groups([val(card),...its.map(itemVal)],v)>1;
-    g.table=[...rest,{cards:[...cs,card],v,m,o:p}];
+    g.table=merge([...rest,{cards:[...cs,card],v,m,o:p}]);
   }else{
     if(mustTake(g,p))return null;
     g.table.push({cards:[card]});

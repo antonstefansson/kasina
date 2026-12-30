@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { play, newGame, nextDeal } from '../public/engine.js';
+import { play, merge, newGame, nextDeal } from '../public/engine.js';
 
 const ID = /^[0-9a-v]{20}$/, GAME = /^[0-9a-z]{4,20}$/, MAX_RESULTS = 2000;
 const name = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Spilari';
@@ -23,6 +23,7 @@ export class Table extends DurableObject {
       this.name = (await ctx.storage.get('name')) || '';
       // Eldri leikir: ásabunki var skráður sem 1 en er nú 14
       for (const t of this.s.g?.table || []) if (t.v === 1) t.v = 14;
+      if (this.s.g) this.s.g.table = merge(this.s.g.table);
       this.res = Object.fromEntries([...(await ctx.storage.list({ prefix: 'r:' }))].map(([k, v]) => [k.slice(2), v]));
     });
   }
