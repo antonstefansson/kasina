@@ -52,6 +52,10 @@ export class Hub extends DurableObject {
     ctx.blockConcurrencyWhile(async () => {
       this.vapid = await ctx.storage.get('vapid');
       if (!this.vapid) await ctx.storage.put('vapid', this.vapid = await newVapid());
+      // Eigandinn er bundinn við aðganginn sjálfan, ekki nafnið, svo enginn geti tekið nafnið seinna
+      this.admin = await ctx.storage.get('admin');
+      const own = !this.admin && this.one('SELECT id FROM users WHERE lname=?', 'anton');
+      if (own) await ctx.storage.put('admin', this.admin = own.id);
       this.contact = (await ctx.storage.get('contact')) || 'https://github.com/antonstefansson/kasina';
     });
   }
@@ -74,6 +78,8 @@ export class Hub extends DurableObject {
     this.rows('INSERT INTO sessions VALUES(?,?,?)', await sha(token), uid, Date.now() + YEAR);
     return token;
   }
+  // Listi yfir skráða notendur, bara fyrir eigandann
+  users() { return this.rows('SELECT name, at FROM users ORDER BY at DESC'); }
   pub(uid) { return this.one('SELECT pub FROM ekeys WHERE uid=?', uid)?.pub || ''; }
   setKeys(uid, k) { this.rows('INSERT OR REPLACE INTO ekeys VALUES(?,?,?,?,?)', uid, k.pub, k.wrap, k.rwrap, Date.now()); }
   async signup({ name, pw, rec, keys, ip }) {
@@ -87,6 +93,7 @@ export class Hub extends DurableObject {
     const uid = rnd();
     this.rows('INSERT INTO users VALUES(?,?,?,?,?,?,?)', uid, name, lname, salt, hash, await sha(rec), Date.now());
     this.setKeys(uid, keys);
+    if (this.admin) this.to(this.admin, { users: this.users() });
     return { token: await this.session(uid), name, uid };
   }
   async login({ name, pw, ip }) {
@@ -182,7 +189,7 @@ export class Hub extends DurableObject {
     const by = (a, b) => a.name.localeCompare(b.name);
     this.rows('DELETE FROM invites WHERE at < ?', Date.now() - DAY);
     return {
-      me: { uid, name: me.name, pub: this.pub(uid) }, vapid: this.vapid.pub,
+      me: { uid, name: me.name, pub: this.pub(uid), ...(uid === this.admin && { admin: true }) }, vapid: this.vapid.pub,
       online: [...on].filter(([id]) => id !== uid).map(([id, play]) => ({ uid: id, name: nm(id), play })).sort(by),
       unread: Object.fromEntries(this.rows('SELECT a, COUNT(*) n FROM msgs WHERE b=? AND seen=0 GROUP BY a', uid).map(r => [r.a, r.n])),
       met: this.rows('SELECT id uid, name FROM users WHERE id IN (SELECT b FROM met WHERE a=?1 UNION SELECT a FROM msgs WHERE b=?1 UNION SELECT b FROM msgs WHERE a=?1) LIMIT 100', uid).filter(x => !on.has(x.uid)).sort(by),
@@ -257,6 +264,7 @@ export class Hub extends DurableObject {
       return this.all();
     }
     if (m.a === 'who') return this.send(ws, { hub: this.view(uid, this.online()) });
+    if (m.a === 'users') { if (!this.admin || uid !== this.admin) return 'bad'; return this.send(ws, { users: this.users() }); }
     if (m.a === 'groups') {
       if (!Array.isArray(m.list)) return 'bad';
       const ts = m.list.slice(0, 50).map(g => g?.t).filter(t => T.test(t));

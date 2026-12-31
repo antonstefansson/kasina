@@ -19,7 +19,7 @@ async function api(path,body){
   }catch{return {err:'net'}}
 }
 const codeDlg=c=>dialog(`<h2>Geymdu þennan kóða</h2><p>Hann er eina leiðin inn ef þú gleymir lykilorðinu, og án hans tapast líka spjallið. Taktu skjáskot eða skrifaðu hann niður. Enginn annar getur fundið hann fyrir þig.</p><p class="code">${esc(c.replace(/(.{4})(?=.)/g,'$1-'))}</p><button data-p="close">Ég er búin(n) að geyma hann</button>`);
-let K=null;
+let K=null,users=null;
 // Læsir einkalyklinum með lykilorðinu og með nýjum endurheimtarkóða
 async function lockUp(name,pw,p){
   const code=X.newCode(),[a,b,rec]=await Promise.all([X.pwKey(name,pw),X.codeKey(name,code),X.codeAuth(name,code)]);
@@ -107,7 +107,7 @@ async function logout(){
   await dropPush();await api('logout');gone();
 }
 function gone(){
-  user=null;hub=null;games=null;K=null;X.clear();closeChat();closeDlg();clearTimeout(retry);if(ws){ws.onclose=null;ws.close();ws=null}
+  user=null;hub=null;games=null;K=null;users=null;X.clear();closeChat();closeDlg();clearTimeout(retry);if(ws){ws.onclose=null;ws.close();ws=null}
   app.onLogout();paint();
 }
 
@@ -116,12 +116,14 @@ function connect(){
   clearTimeout(retry);if(!user)return;
   if(ws){ws.onclose=ws.onmessage=null;ws.close()}
   const s=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws/hub');
-  s.onopen=()=>{tries=0;if(th)ask({a:'thread',uid:th.uid});tell();send({a:'groups',list:app.groups()})};
+  s.onopen=()=>{tries=0;users=null;if(th)ask({a:'thread',uid:th.uid});tell();send({a:'groups',list:app.groups()})};
   s.onmessage=e=>{
     if(e.data==='pong'){clearTimeout(pong);pong=0;return}
     const m=JSON.parse(e.data);
     if(m.hub){hub=m.hub;user=hub.me;paint();app.redraw();loadKey()}
     if(m.games){games=m.games;app.onGames();paint()}
+    if(m.hub?.me.admin&&!users){users=[];send({a:'users'})}
+    if(m.users){users=m.users;paint()}
     if(m.thread)gotThread(m.thread);
     if(m.msg)gotMsg(m.msg);
     if(m.unmsg&&th){th.list=th.list.filter(x=>x.id!==m.unmsg);lines()}
@@ -164,6 +166,7 @@ const TURN={me:'Þú átt leik',them:'Mótspilarinn á leik',sum:'Gjöf lokið'}
 const optText=o=>'upp í '+(+o.target)+(o.build?'':', ekki byggt');
 function paint(){
   $('out').hidden=!!user;$('people').hidden=!user;if(!user)$('lockp').hidden=true;$('set').hidden=!user;
+  if(!user)$('adm').hidden=true;
   $('home').classList.toggle('linked',!user&&app.linked());
   $('amsg').textContent=amsg;
   if(!user)return $('toast').hidden=true;
@@ -173,6 +176,13 @@ function paint(){
   $('runs').hidden=!run.length;if($('rlist').dataset.h!==rh){$('rlist').innerHTML=rh;$('rlist').dataset.h=rh}
   const h=!hub?'<p>Augnablik…</p>':(hub.online.map(x=>per(x,1)).join('')||'<p>Enginn annar er á síðunni núna.</p>')+(hub.met.length?'<h3>Hafa spilað við þig</h3>'+hub.met.map(x=>per(x,0)).join(''):'');
   if($('plist').dataset.h!==h){$('plist').innerHTML=h;$('plist').dataset.h=h}
+  $('adm').hidden=!user.admin||!users?.length;
+  if(user.admin&&users){
+    const d=t=>{const x=new Date(t);return x.getDate()+'. '+MON[x.getMonth()]+' '+x.getFullYear()+', '+hm(t)};
+    const uh=users.map(u=>`<li><strong>${esc(u.name)}</strong><span>${d(u.at)}</span></li>`).join('');
+    $('admn').textContent=users.length+(users.length%10===1&&users.length%100!==11?' skráður notandi':' skráðir notendur');
+    if($('adml').dataset.h!==uh){$('adml').innerHTML=uh;$('adml').dataset.h=uh}
+  }
   $('me').textContent=user.name;$('lockp').hidden=!hub||!!K;$('lockt').textContent=user.pub?'Spjallið er læst í þessu tæki.':'Spjallið er nú dulkóðað. Kveiktu á því svo aðrir geti skrifað þér.';
   // Tilkynningar
   const can='serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window,ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
